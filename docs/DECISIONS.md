@@ -6,19 +6,19 @@ Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decisi
 
 - `ING_Tag_Space_2,0_Dagslys.rfa` shows **`ING_DA_sDA`** and **`ING_DA_10pct`**, not `DA tag`. Both come from the company file `K:\CAD\Revit\Revit 2024\05_Development\CLD\ING_SharedParameters.txt` (group "Daylight", TEXT):
   - `ING_DA_sDA` `166bc3ef-96e4-49d0-8290-6f65fcf4fb23`: **the add-in writes the tag text here** (e.g. `55%`).
-  - `ING_DA_10pct` `34e5c0d6-caba-497c-b971-2cf24da11ff2`: added to Spaces so the tag label resolves; **not written yet** (meaning to be confirmed).
+  - `ING_DA_10pct` `34e5c0d6-caba-497c-b971-2cf24da11ff2`: result of the alternative method (BR18 glass area rule). Added to Spaces; **not written by the add-in**.
 - They are copied into the bundled shared parameter file with the same name, GUID and type, so projects that already use the company file get the same parameter.
-- `DA tag` (and `DA number`) stay in the file for the old room tag but are **no longer added to Spaces**. This replaces the earlier "DA tag is written" mapping.
+- **`DA tag` and `DA number` are removed** from the bundled shared parameter file (user's decision: the old room tag parameters only confuse). Setup does not touch them in projects that already have them. This replaces the earlier "DA tag is written" mapping.
 - The tag check looks at the family's `SharedParameterElement`s (where label parameters live in a tag family) as well as its family parameters, and lists what it found if the tag parameter is missing.
 
 ## 2026-11-24: Phase 2b – Setup
 
 - **Parameter list in Core:** `ParameterSchema` (Core/Output) is the single list of names, GUIDs and types. A unit test checks that `resources/Dagslysberegning_shared_parameters.txt` matches it exactly.
-- **Shared parameter file:** the 11 `DA_*` parameters from brief 8.1 were added with new fixed GUIDs in a new group **"Quick Daylight"**. `DA tag` and `DA number` keep their GUIDs and group "Room tag parameter". The file is still UTF-16 LE with BOM, like Revit writes it. Types: `DA_sDA` INTEGER, `DA_Exclude` YESNO, the rest TEXT.
-- **Binding:** Setup points Revit at the bundled file only while it reads the definitions, then restores the user's own shared parameter file setting (also on errors). All parameters are **instance** parameters on **MEP Spaces**, in the parameter group *Analysis Results*. `DA tag` is also bound to Spaces; if a project already has it on Rooms, Spaces are added to the existing binding. **`DA number` is not added** to projects (legacy).
+- **Shared parameter file:** the 11 `DA_*` parameters from brief 8.1 were added with new fixed GUIDs in a new group **"Quick Daylight"**. The file is still UTF-16 LE with BOM, like Revit writes it. Types: `DA_sDA` INTEGER, `DA_Exclude` YESNO, the rest TEXT.
+- **Binding:** Setup points Revit at the bundled file only while it reads the definitions, then restores the user's own shared parameter file setting (also on errors). All parameters are **instance** parameters on **MEP Spaces**, in the parameter group *Analysis Results*. If a project already has one of the parameters on other categories, Spaces are added to the existing binding.
 - **Conflicts are reported, not fixed:** a different parameter with the same name, or a type parameter with our GUID, gives a warning and is left alone.
 - **Filled region types:** `DA_00-10` … `DA_90-100` = **10 bands** (the brief says "11 bands" but the names give 10; to confirm). Created by duplicating any existing filled region type: solid fill found by property (not by its language-dependent name), band colour, no background, not masking, line weight 1. Existing types with these names are left unchanged, so users can adjust colours. **Colours are provisional** (blue → yellow → red) until the current legend's colours are supplied.
-- **Space tag:** loaded only if no family with its name is in the project (never overwritten). After loading, Setup opens the family and checks that it has the shared parameter `DA tag` (by GUID), and warns if not.
+- **Space tag:** loaded only if no family with its name is in the project (never overwritten). After loading, Setup opens the family and checks that it uses the tag parameter (`ING_DA_sDA`, by GUID), and warns if not.
 - **Re-running Setup** is safe: everything is checked first, and only missing items are added. One undo step.
 
 ## 2026-11-24: Phase 2a – add-in skeleton
@@ -31,7 +31,7 @@ Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decisi
 
 ## 2026-11-24: Phase 2 planning
 
-- **Space tag:** the add-in uses `resources/ING_Tag_Space_2,0_Dagslys.rfa` (Space Tags category), not `Room_tag_DA.rfa` (a room tag cannot tag MEP Spaces). It is expected to read `DA tag`; to be confirmed in Revit.
+- **Space tag:** the add-in uses `resources/ING_Tag_Space_2,0_Dagslys.rfa` (Space Tags category), not `Room_tag_DA.rfa` (a room tag cannot tag MEP Spaces). It reads `ING_DA_sDA` (confirmed in Revit, see above).
 - **Plan views:** the user selects which existing plan views to use for tags (and later heatmaps). The add-in does not create its own views. The selection is stored in the project.
 - **Analysis model source:** built directly from the Revit API (element geometry of the linked model, with the link transform), not via IFC export. Reasons: no export step per run; room ↔ window relations (`FromRoom`/`ToRoom`, hosts), `UniqueId`s, categories, materials and room boundaries are available directly; geometry can be cached per family type. The Revit layer converts what it reads into a Revit-free analysis model (JSON, in Core), and the simplifier and scene writer work on that, so they are unit tested without Revit.
 
@@ -68,7 +68,7 @@ Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decisi
 - **Weather file is bundled.** `resources/weather/DRY_2001-2010.epw` (Danish reference year, DMI) is committed and shipped with the add-in and worker as the default weather file. This replaces the brief's "don't commit it". Reason: the repository is private and the tool stays inside INGENIØR'NE, so this is internal use. **Do not distribute the installer or repository outside the company** without checking DMI's terms. Users can still pick another EPW in settings (stored per user).
 - The EPW has 8760 hourly rows; global horizontal illuminance is non-zero in 4803 hours, so the default ranking key (illuminance) is well defined for the 4380-hour selection.
 - The file is stored byte-for-byte (`.gitattributes`: `-text`). The worker copies it to `<output>/weather/`.
-- **Shared parameter file** `resources/Dagslysberegning_shared_parameters.txt` (UTF-16, kept binary in git) holds only two parameters in group "Room tag parameter":
+- *(Superseded: `DA tag` and `DA number` were removed in phase 2b.)* **Shared parameter file** `resources/Dagslysberegning_shared_parameters.txt` (UTF-16, kept binary in git) held only two parameters in group "Room tag parameter":
   - `DA tag` (TEXT) `4ef01154-aa29-4dc0-9b81-89ed5498b49d`
   - `DA number` (NUMBER) `d0f5de76-9517-4090-99e9-90507b6b4311`
 

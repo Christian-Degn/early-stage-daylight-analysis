@@ -15,15 +15,6 @@ public class OutputTests
     }
 
     [Fact]
-    public void Existing_guids_are_kept()
-    {
-        Assert.Equal(new Guid("4ef01154-aa29-4dc0-9b81-89ed5498b49d"), ParameterSchema.DaTag.Guid);
-        Assert.Equal(new Guid("d0f5de76-9517-4090-99e9-90507b6b4311"), ParameterSchema.DaNumber.Guid);
-        Assert.False(ParameterSchema.DaNumber.BindToSpaces);
-        Assert.False(ParameterSchema.DaTag.BindToSpaces);
-    }
-
-    [Fact]
     public void Tag_parameter_matches_company_shared_parameter()
     {
         // From K:\CAD\Revit\Revit 2024\05_Development\CLD\ING_SharedParameters.txt
@@ -33,6 +24,13 @@ public class OutputTests
         Assert.Equal(new Guid("34e5c0d6-caba-497c-b971-2cf24da11ff2"), ParameterSchema.IngDa10Pct.Guid);
         Assert.Contains(ParameterSchema.IngDaSda, ParameterSchema.SpaceParameters);
         Assert.Contains(ParameterSchema.IngDa10Pct, ParameterSchema.SpaceParameters);
+    }
+
+    [Fact]
+    public void Old_room_tag_parameters_are_gone()
+    {
+        Assert.DoesNotContain(ParameterSchema.All, p => p.Name is "DA tag" or "DA number");
+        Assert.DoesNotContain(SharedParameterFile.Load(ResourceFile), p => p.Name is "DA tag" or "DA number");
     }
 
     [Fact]

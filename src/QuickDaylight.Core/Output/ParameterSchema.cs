@@ -10,26 +10,18 @@ public enum SharedParameterType
 }
 
 /// <summary>One shared parameter the add-in uses on MEP Spaces (brief section 8.1).</summary>
-/// <param name="BindToSpaces">False for legacy parameters that stay in the file but are not added to projects.</param>
 public sealed record SharedParameterSpec(
     string Name,
     Guid Guid,
     SharedParameterType Type,
     string Group,
-    string Description,
-    bool BindToSpaces = true);
+    string Description);
 
 /// <summary>The fixed list of shared parameters. GUIDs never change once released.</summary>
 public static class ParameterSchema
 {
-    public const string LegacyGroup = "Room tag parameter";
     public const string CompanyGroup = "Daylight";
     public const string Group = "Quick Daylight";
-
-    // Existing parameters from Dagslysberegning_shared_parameters.txt (GUIDs must stay). Used by the old room tag only.
-    public static readonly SharedParameterSpec DaTag = new(
-        "DA tag", new("4ef01154-aa29-4dc0-9b81-89ed5498b49d"), SharedParameterType.Text, LegacyGroup,
-        "", BindToSpaces: false);
 
     // Company parameters from ING_SharedParameters.txt (group "Daylight"), read by ING_Tag_Space_2,0_Dagslys.rfa.
     // Name, GUID and type must match the company file.
@@ -41,11 +33,7 @@ public static class ParameterSchema
         "ING_DA_10pct", new("34e5c0d6-caba-497c-b971-2cf24da11ff2"), SharedParameterType.Text, CompanyGroup,
         "");
 
-    public static readonly SharedParameterSpec DaNumber = new(
-        "DA number", new("d0f5de76-9517-4090-99e9-90507b6b4311"), SharedParameterType.Number, LegacyGroup,
-        "", BindToSpaces: false);
-
-    // New parameters (phase 2b).
+    // Quick Daylight parameters (phase 2b).
     public static readonly SharedParameterSpec Sda = new(
         "DA_sDA", new("f0cb6fc2-276c-4052-845c-6461ac9f4512"), SharedParameterType.Integer, Group,
         "sDA in % (300 lux, 50% of hours). Written by Quick Daylight.");
@@ -93,11 +81,11 @@ public static class ParameterSchema
     /// <summary>All parameters in file order.</summary>
     public static IReadOnlyList<SharedParameterSpec> All { get; } =
     [
-        DaTag, DaNumber, IngDaSda, IngDa10Pct, Sda, Category, Usage, Exclude, GlassOverride, MergeGroup, LinkedRoomUid, LastRun, Preset, Engine, Status,
+        IngDaSda, IngDa10Pct, Sda, Category, Usage, Exclude, GlassOverride, MergeGroup, LinkedRoomUid, LastRun, Preset, Engine, Status,
     ];
 
-    /// <summary>Parameters that Setup adds to MEP Spaces.</summary>
-    public static IEnumerable<SharedParameterSpec> SpaceParameters => All.Where(p => p.BindToSpaces);
+    /// <summary>Parameters that Setup adds to MEP Spaces (all of them).</summary>
+    public static IEnumerable<SharedParameterSpec> SpaceParameters => All;
 
     /// <summary>The parameter the Space tag shows; the add-in writes <see cref="TagText"/> to it.</summary>
     public static SharedParameterSpec TagParameter => IngDaSda;

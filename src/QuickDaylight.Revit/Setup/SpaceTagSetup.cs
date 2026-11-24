@@ -4,7 +4,7 @@ using QuickDaylight.Core.Output;
 
 namespace QuickDaylight.Revit.Setup;
 
-/// <summary>Loads the Space tag family and checks that it reads <c>DA tag</c>.</summary>
+/// <summary>Loads the Space tag family and checks that it reads <c>ING_DA_sDA</c>.</summary>
 internal static class SpaceTagSetup
 {
     private const string Section = "Space tag";

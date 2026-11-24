@@ -11,7 +11,10 @@ Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decisi
   - `DA tag` (TEXT) `4ef01154-aa29-4dc0-9b81-89ed5498b49d`
   - `DA number` (NUMBER) `d0f5de76-9517-4090-99e9-90507b6b4311`
 
-  **Open (phase 2):** how these map to `DA_sDA` / the tag text, and whether the tag family `Room_tag_DA.rfa` reads them. The other `DA_*` parameters will be added to this file with new GUIDs.
+  **Mapping (confirmed by the user):**
+  - `DA tag` is the text that `Room_tag_DA.rfa` reads, e.g. `55%`. The add-in writes it on every run (sDA as an integer + `%`), keeping the existing GUID.
+  - `DA number` is the old raw sDA value and is no longer really used. The add-in does **not** write it; it stays in the file so older projects still load. `DA_sDA` (integer) is the new value field.
+  - The other `DA_*` parameters from brief section 8.1 are added to this file with new GUIDs in phase 2.
 
 ## 2026-11-24: Phase 0 setup
 

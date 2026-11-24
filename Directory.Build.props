@@ -1,0 +1,14 @@
+<Project>
+  <!-- Shared settings for all projects. Revit-specific settings live in src/QuickDaylight.Revit (phase 2). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <Company>INGENIØR'NE</Company>
+    <Product>Quick Daylight</Product>
+    <Version>0.0.1</Version>
+  </PropertyGroup>
+</Project>

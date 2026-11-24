@@ -480,3 +480,28 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+## ---------------------------------------------------------------
+## Quick Daylight (see docs/BRIEF.md section 9)
+## ---------------------------------------------------------------
+
+# Third-party binaries, downloaded by tools/fetch-binaries.ps1
+bin/radiance/
+bin/accelerad/
+
+# Weather files (licensed; path is set per user)
+*.epw
+
+# Revit models and families (client data); only families under resources/ are committed
+*.rvt
+*.rfa
+!resources/**/*.rfa
+*.000[0-9].rvt
+*.000[0-9].rfa
+
+# Analysis run folders
+runs/
+
+# User settings
+*.user.json
+.claude/settings.local.json

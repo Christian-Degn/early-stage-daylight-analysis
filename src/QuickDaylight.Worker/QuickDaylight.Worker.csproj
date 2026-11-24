@@ -1,0 +1,12 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\QuickDaylight.Core\QuickDaylight.Core.csproj" />
+    <ProjectReference Include="..\QuickDaylight.Radiance\QuickDaylight.Radiance.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+</Project>

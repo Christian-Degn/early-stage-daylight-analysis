@@ -11,11 +11,24 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+
+      # Radiance binaries (pinned + SHA256-checked in the script). Cached by the script's content.
+      - name: Cache Radiance
+        id: radiance-cache
+        uses: actions/cache@v6
+        with:
+          path: bin/radiance
+          key: radiance-${{ runner.os }}-${{ hashFiles('tools/fetch-binaries.ps1') }}
+
+      - name: Fetch Radiance
+        if: steps.radiance-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./tools/fetch-binaries.ps1
 
       - name: Restore
         run: dotnet restore QuickDaylight.sln
@@ -26,9 +39,15 @@ jobs:
       - name: Test
         run: dotnet test QuickDaylight.sln --configuration Release --no-build --logger trx --results-directory TestResults
 
+      - name: Shoebox (Live)
+        shell: pwsh
+        run: dotnet src/QuickDaylight.Worker/bin/Release/net8.0/QuickDaylight.Worker.dll --job tests/validation/shoebox.json --runs runs
+
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
-          path: TestResults
+          path: |
+            TestResults
+            runs/*/results.json

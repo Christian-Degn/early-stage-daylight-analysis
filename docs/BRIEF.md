@@ -58,7 +58,7 @@ An engineer at INGENIØR'NE opens an analysis project, links the architect's (AR
 
 | Preset | Grid | Parameters (starting point; tune in phase 1) |
 |---|---|---|
-| **Live (default)** | 0.5 m | `-ab 2 -ad 1024 -lw 1e-3` (low) |
+| **Live (default)** | 0.5 m | `-ab 4 -ad 1024 -lw 2e-4` (tuned in phase 1 from `-ab 2 -ad 1024 -lw 1e-3`; see DECISIONS.md) |
 | **Verify** | 0.25 m | `-ab 5 -ad 5000 -lw 2e-4` (matches the current Honeybee setup: ab 5, ad 5000, 250 mm grid) |
 
 Settings are editable in an "Advanced" panel.

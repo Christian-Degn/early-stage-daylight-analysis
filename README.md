@@ -17,7 +17,22 @@ dotnet build QuickDaylight.sln
 dotnet test QuickDaylight.sln
 ```
 
-Radiance and Accelerad are not in git. `tools/fetch-binaries.ps1` downloads them into `bin/` (from phase 1). Radiance tests are skipped when the binaries are missing.
+Radiance and Accelerad are not in git. Download Radiance (pinned 6.0.3) into `bin/radiance` first:
+
+```powershell
+./tools/fetch-binaries.ps1
+```
+
+Radiance tests are skipped when the binaries are missing.
+
+## Run the shoebox
+
+```powershell
+dotnet run --project src/QuickDaylight.Worker -c Release -- --job tests/validation/shoebox.json
+dotnet run --project src/QuickDaylight.Worker -c Release -- --job tests/validation/shoebox.json --preset Verify
+```
+
+Progress and the result are printed as JSON lines. Each run writes a folder under `%LOCALAPPDATA%\QuickDaylight\runs\` with the scene, `job.json` and `results.json` (sDA, category and DA per sensor point).
 
 ## Layout
 

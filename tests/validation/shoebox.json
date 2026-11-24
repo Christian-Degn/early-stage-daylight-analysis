@@ -1,0 +1,21 @@
+{
+  // Phase 1 acceptance: 4 × 6 × 2.6 m room, one south-facing 2.4 × 1.5 m window (sill 0.9 m),
+  // 0.3 m wall with the glass in the middle, frame factor 0.8, Klar glass (LT 0.73), Bolig (grid at 0.50 m).
+  // No surroundings. Weather: bundled DRY 2001–2010.
+  "name": "shoebox",
+  "preset": "Live",
+  "northAngleDegrees": 0,
+  "shoebox": {
+    "width": 4.0,
+    "depth": 6.0,
+    "height": 2.6,
+    "wallThickness": 0.3,
+    "windowWidth": 2.4,
+    "windowHeight": 1.5,
+    "sillHeight": 0.9,
+    "frameFactor": 0.8,
+    "glassPosition": 0.5,
+    "glassLt": 0.73,
+    "usage": "Bolig"
+  }
+}

@@ -2,6 +2,33 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-24: Phase 1 – core calculation
+
+- **Radiance version:** 6.0.3 (LBNL release `rad6R0P3`, Windows zip), pinned with SHA256 in `tools/fetch-binaries.ps1`. The binaries report themselves as "6.1a 2026-11-20"; that is what LBNL ships in the 6.0.3 package. Programs need `RAYPATH` to include `bin/radiance/lib`; the engine sets it per process.
+- **Live preset tuned to `-ab 4 -ad 1024 -lw 2e-4`** (brief's starting point was `-ab 2 -ad 1024 -lw 1e-3`). Shoebox, 5 runs each, 0.5 m grid unless noted:
+
+  | Parameters | sDA runs | Mean | rcontrib |
+  |---|---|---|---|
+  | `-ab 2 -ad 1024 -lw 1e-3` (brief) | 62 60 65 60 60 | 61 | 0.07 s |
+  | `-ab 3 -ad 1024 -lw 5e-4` | 77 73 70 70 72 | 72 | 0.09 s |
+  | **`-ab 4 -ad 1024 -lw 2e-4`** | 78 80 80 77 75 | **78** | 0.12 s |
+  | `-ab 5 -ad 1024 -lw 2e-4` | 85 82 78 78 83 | 81 | 0.15 s |
+  | `-ab 5 -ad 2048 -lw 1e-4` | 83 85 82 82 82 | 83 | 0.21 s |
+  | Verify `-ab 5 -ad 5000 -lw 2e-4`, 0.25 m | 81 80 81 81 82 | 81 | 0.53 s |
+  | Reference `-ab 7 -ad 20000 -lw 1e-5`, 0.25 m | 85, 86 (ab 8) | ~85 | 6–8 s |
+
+  `-ab 2` misses most of the light reflected to the back of the room (about 20 points below Verify). The chosen setting is about 3 points below Verify, so Live tends to be conservative (few false passes), at ~1.7× the cost of `-ab 2`. **Re-tune on the validation projects in phase 2** (one shoebox is not enough). Run-to-run noise on a 60-point grid is ±3 points (one point = 1.7 points of sDA).
+- **Glass:** Radiance `glass` (Fresnel reflection ≈ 0.08), not a `BRTDfunc` with fixed 0.15 reflectance. A setting comes with the material layers in phase 2.
+- **Sky:** `gendaymtx -m 1 -O1` (Reinhart MF:1, 145 patches + ground, visible radiation) from a `.wea` written in C#, for all 8760 hours; the 4380 hours are picked afterwards. Illuminance = 179 × (0.265 R + 0.670 G + 0.065 B). Cached in `%LOCALAPPDATA%\QuickDaylight\cache\sky` per EPW content, selected hours, north angle and ground reflectance.
+- **Ground:** the sky's ground hemisphere uses reflectance 0.10 (BR18 natural surroundings) via `gendaymtx -g`. Honeybee's default is 0.2; check what the validation projects used.
+- **North:** `northAngleDegrees` = angle from project north (+Y) to true north, counter-clockwise positive. Applied as `gendaymtx -r <angle>` (verified: `-r 90` moves the noon sun from −Y to +X). Geometry is not rotated.
+- **Daylight coefficients:** `rcontrib -I+ -faf … -e MF:1 -f reinhart.cal -b rbin -bn Nrbins -m sky_glow` with a uniform glow over the full sphere. Scenes are grey, so the three channels are equal; the mean is used.
+- **Hour selection ties:** broken by hour index (earlier first), so the result is always exactly 4380 hours. If any hour lacks illuminance data, the whole file is ranked by irradiance.
+- **Rounding and categories:** sDA is rounded half away from zero to an integer, and the category uses that integer (59.5 % → 60 % → Passed), so label and colour always agree. Bands: 0–39 Underperforming, 40–59 Uncertain, 60–100 Passed.
+- **Sensor grid:** cell centres on a grid aligned to the floor's bounding box; a point is kept if inside the floor and ≥ edge offset (0.5 m) from every boundary edge. Each point keeps its column/row for heatmaps.
+- **Scene granularity:** phase 1 uses one scene per job; all spaces' points are traced together. The per-Space vs per-level benchmark is phase 2.
+- **Runner location:** the end-to-end runner (`AnalysisRunner`) lives in `QuickDaylight.Radiance` so it can be tested; the Worker exe is a thin CLI. Progress is JSON lines on stdout.
+
 ## 2026-11-24: Bundled weather file and provided resources
 
 - **Weather file is bundled.** `resources/weather/DRY_2001-2010.epw` (Danish reference year, DMI) is committed and shipped with the add-in and worker as the default weather file. This replaces the brief's "don't commit it". Reason: the repository is private and the tool stays inside INGENIØR'NE, so this is internal use. **Do not distribute the installer or repository outside the company** without checking DMI's terms. Users can still pick another EPW in settings (stored per user).

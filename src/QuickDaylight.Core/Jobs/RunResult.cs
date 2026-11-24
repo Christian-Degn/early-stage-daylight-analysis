@@ -1,0 +1,50 @@
+using System.Text.Json;
+using QuickDaylight.Core.Analysis;
+
+namespace QuickDaylight.Core.Jobs;
+
+/// <summary>Result of one worker run (written as results.json in the run folder).</summary>
+public sealed record RunResult
+{
+    public string Disclaimer { get; init; } = Core.Disclaimer.Text;
+    public required string JobName { get; init; }
+    public required string RunId { get; init; }
+    public required DateTimeOffset Started { get; init; }
+    public required string Engine { get; init; }
+    public required string Preset { get; init; }
+    public required string RadianceParameters { get; init; }
+    public required double GridSpacing { get; init; }
+    public required string WeatherFile { get; init; }
+    public required double NorthAngleDegrees { get; init; }
+    public required string HourRankingKey { get; init; }
+    public required int HourCount { get; init; }
+    public required double IlluminanceThreshold { get; init; }
+    public required List<SpaceResult> Spaces { get; init; }
+
+    /// <summary>Wall-clock seconds per stage.</summary>
+    public required Dictionary<string, double> TimingsSeconds { get; init; }
+
+    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Json.Options));
+
+    public static RunResult Load(string path) =>
+        JsonSerializer.Deserialize<RunResult>(File.ReadAllText(path), Json.Options)
+        ?? throw new InvalidDataException($"Empty result file: {path}");
+}
+
+public sealed record SpaceResult
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required SpaceUsage Usage { get; init; }
+    public required double FloorArea { get; init; }
+    public required int SdaPercent { get; init; }
+    public required double SdaFraction { get; init; }
+    public required DaylightCategory Category { get; init; }
+    public required double GridSpacing { get; init; }
+    public required double GridOriginX { get; init; }
+    public required double GridOriginY { get; init; }
+    public required List<PointResult> Points { get; init; }
+}
+
+/// <summary>A sensor point with its DA (0..1).</summary>
+public sealed record PointResult(double X, double Y, double Z, int Column, int Row, double Da);

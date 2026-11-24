@@ -2,6 +2,12 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-24: Phase 2 planning
+
+- **Space tag:** the add-in uses `resources/ING_Tag_Space_2,0_Dagslys.rfa` (Space Tags category), not `Room_tag_DA.rfa` (a room tag cannot tag MEP Spaces). It is expected to read `DA tag`; to be confirmed in Revit.
+- **Plan views:** the user selects which existing plan views to use for tags (and later heatmaps). The add-in does not create its own views. The selection is stored in the project.
+- **Analysis model source:** built directly from the Revit API (element geometry of the linked model, with the link transform), not via IFC export. Reasons: no export step per run; room ↔ window relations (`FromRoom`/`ToRoom`, hosts), `UniqueId`s, categories, materials and room boundaries are available directly; geometry can be cached per family type. The Revit layer converts what it reads into a Revit-free analysis model (JSON, in Core), and the simplifier and scene writer work on that, so they are unit tested without Revit.
+
 ## 2026-11-24: Phase 1 – core calculation
 
 - **Radiance version:** 6.0.3 (LBNL release `rad6R0P3`, Windows zip), pinned with SHA256 in `tools/fetch-binaries.ps1`. The binaries report themselves as "6.1a 2026-11-20"; that is what LBNL ships in the 6.0.3 package. Programs need `RAYPATH` to include `bin/radiance/lib`; the engine sets it per process.

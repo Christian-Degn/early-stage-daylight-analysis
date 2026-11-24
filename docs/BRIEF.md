@@ -187,7 +187,7 @@ Created automatically if missing, with fixed GUIDs:
 ### 8.3 Plan output
 
 - **Heatmap:** one **filled region per colour band per Space** (grid cells with the same colour band are merged into one region; don't create one region per cell). 11 bands from 0–100% point-DA, blue → yellow → red like the current legend. Filled region types `DA_00-10` … `DA_90-100` are created if missing. Old regions are deleted and replaced on each run; tag them so only the add-in's own regions are removed.
-- **Tag:** the Space tag shows name, number and sDA % (family `Room_tag_DA.rfa`, which I will add to `resources/`; load it if missing).
+- **Tag:** the Space tag shows name, number and sDA % (family `ING_Tag_Space_2,0_Dagslys.rfa` in `resources/`; load it if missing). Tags go in the plan views the user selects.
 - **Category view:** a view template / colour scheme on `DA_Category`, for a quick status sheet.
 - **Disclaimer text** on the sheet / in the legend: *"Indledende dagslysanalyse – ikke dokumentation"* (preliminary daylight analysis, not documentation), plus preset, weather file, date and engine.
 - **Excel export:** one row per Space with level, number, name, usage, area, glass area, sDA, category, status and preset.

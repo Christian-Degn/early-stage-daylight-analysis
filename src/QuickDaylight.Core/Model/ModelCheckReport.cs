@@ -1,0 +1,170 @@
+using System.Text;
+
+namespace QuickDaylight.Core.Model;
+
+public enum IssueSeverity
+{
+    Info,
+    Warning,
+    Error,
+}
+
+/// <summary>Kinds of model problems. Reported, not fixed (brief section 4).</summary>
+public enum IssueCode
+{
+    LinkNotRoomBounding,
+    NoMatchingLevel,
+    RoomNotPlaced,
+    RoomNotEnclosed,
+    RoomWithoutSpace,
+    SpaceWithoutRoom,
+    SpaceNotEnclosed,
+    NoWindows,
+    WindowWithoutRoom,
+    WindowWithoutGlass,
+    WindowNotRectangular,
+    GenericModelLooksLikeWindow,
+    OddRoomHeight,
+    MergeSuggestion,
+    Other,
+}
+
+/// <summary>One problem found by Model check. <see cref="ElementId"/> refers to the linked model unless <see cref="InHost"/>.</summary>
+public sealed record ModelIssue(
+    IssueSeverity Severity,
+    IssueCode Code,
+    string Message,
+    long? ElementId = null,
+    string? Room = null,
+    bool InHost = false);
+
+/// <summary>Triangle count per category and the heaviest families (brief section 5).</summary>
+public sealed class TriangleStats
+{
+    public Dictionary<string, int> ByCategory { get; } = new(StringComparer.Ordinal);
+
+    public Dictionary<string, int> ByFamily { get; } = new(StringComparer.Ordinal);
+
+    public int Total => ByCategory.Values.Sum();
+
+    public void Add(string category, string? family, int triangles)
+    {
+        ByCategory[category] = ByCategory.GetValueOrDefault(category) + triangles;
+        if (family is not null)
+        {
+            ByFamily[family] = ByFamily.GetValueOrDefault(family) + triangles;
+        }
+    }
+
+    public IEnumerable<KeyValuePair<string, int>> Heaviest(int count) =>
+        ByFamily.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(count);
+}
+
+/// <summary>Result of Model check, also written to <c>modelcheck.json</c> by Diagnostics export.</summary>
+public sealed class ModelCheckReport
+{
+    public string LinkName { get; set; } = "";
+
+    public double NorthAngleDegrees { get; set; }
+
+    public int RoomCount { get; set; }
+
+    public int SpaceCount { get; set; }
+
+    /// <summary>Spaces that would be analysed (enclosed, with exterior glazing, not excluded by the user).</summary>
+    public int AnalysableCount { get; set; }
+
+    public int WindowCount { get; set; }
+
+    public List<ModelIssue> Issues { get; } = [];
+
+    public List<MergeSuggestion> MergeSuggestions { get; } = [];
+
+    public TriangleStats Triangles { get; } = new();
+
+    public double ExtractionSeconds { get; set; }
+
+    public void Add(IssueSeverity severity, IssueCode code, string message, long? elementId = null, string? room = null, bool inHost = false) =>
+        Issues.Add(new ModelIssue(severity, code, message, elementId, room, inHost));
+
+    public int Count(IssueSeverity severity) => Issues.Count(i => i.Severity == severity);
+
+    /// <summary>Plain-text summary for the Model check window.</summary>
+    public string ToText(int maxPerCode = 25)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Linked model: {LinkName}");
+        sb.AppendLine($"Rooms: {RoomCount}   Spaces: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");
+        sb.AppendLine($"True north: {NorthAngleDegrees:0.0}° from project north (counter-clockwise)");
+        sb.AppendLine($"Analysis model: {Triangles.Total:N0} triangles, extracted in {ExtractionSeconds:0.0} s");
+        sb.AppendLine();
+
+        foreach (var group in Issues.GroupBy(i => i.Code).OrderByDescending(g => g.Max(i => i.Severity)).ThenBy(g => g.Key))
+        {
+            var list = group.ToList();
+            sb.AppendLine($"{Symbol(list.Max(i => i.Severity))} {Title(group.Key)} ({list.Count})");
+            foreach (var issue in list.Take(maxPerCode))
+            {
+                sb.AppendLine("    " + issue.Message + (issue.ElementId is { } id ? $"  [id {id}{(issue.InHost ? "" : ", link")}]" : ""));
+            }
+
+            if (list.Count > maxPerCode)
+            {
+                sb.AppendLine($"    … and {list.Count - maxPerCode} more (see Diagnostics export)");
+            }
+
+            sb.AppendLine();
+        }
+
+        if (MergeSuggestions.Count > 0)
+        {
+            sb.AppendLine($"Merge suggestions ({MergeSuggestions.Count}) – rooms that share a room separation line:");
+            foreach (var m in MergeSuggestions)
+            {
+                sb.AppendLine("    " + m.GroupName);
+            }
+
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("Triangles per category:");
+        foreach (var kv in Triangles.ByCategory.OrderByDescending(kv => kv.Value))
+        {
+            sb.AppendLine($"    {kv.Key}: {kv.Value:N0}");
+        }
+
+        sb.AppendLine("Heaviest families:");
+        foreach (var kv in Triangles.Heaviest(10))
+        {
+            sb.AppendLine($"    {kv.Key}: {kv.Value:N0}");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string Symbol(IssueSeverity s) => s switch
+    {
+        IssueSeverity.Error => "✗",
+        IssueSeverity.Warning => "⚠",
+        _ => "ℹ",
+    };
+
+    public static string Title(IssueCode code) => code switch
+    {
+        IssueCode.LinkNotRoomBounding => "Link is not room bounding",
+        IssueCode.NoMatchingLevel => "No host level at the room's elevation",
+        IssueCode.RoomNotPlaced => "Rooms not placed",
+        IssueCode.RoomNotEnclosed => "Rooms not enclosed",
+        IssueCode.RoomWithoutSpace => "Rooms without a Space (run Create/Sync Spaces)",
+        IssueCode.SpaceWithoutRoom => "Spaces whose room is gone from the link",
+        IssueCode.SpaceNotEnclosed => "Spaces not enclosed",
+        IssueCode.NoWindows => "Excluded – no windows",
+        IssueCode.WindowWithoutRoom => "Windows not facing any room",
+        IssueCode.WindowWithoutGlass => "Windows without glass material (frame factor 0.8 used)",
+        IssueCode.WindowNotRectangular => "Windows with non-rectangular glass (simplified to a rectangle)",
+        IssueCode.GenericModelLooksLikeWindow => "Generic models that look like windows (not used as windows)",
+        IssueCode.OddRoomHeight => "Unusual room heights",
+        IssueCode.MergeSuggestion => "Merge suggestions",
+        _ => "Other",
+    };
+}

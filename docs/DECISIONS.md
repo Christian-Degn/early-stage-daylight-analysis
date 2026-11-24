@@ -2,6 +2,31 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-24: Phase 2c/2d – Spaces, extraction, Model check
+
+Built and tested together (one Revit test round).
+
+**Create/Sync Spaces (2c)**
+- One MEP Space per **placed and enclosed** room in the linked model. Rooms not placed / not enclosed are listed and skipped.
+- Matching logic is in Core (`SpaceSyncPlanner`, unit tested): stored `DA_LinkedRoomUid` first; fallback for Spaces without a valid UniqueId: same level (±0.10 m), location inside the room outline, area within ±10 %, then room number to choose between several. Still more than one candidate → reported as ambiguous and left unchanged (no dialog per room; the brief's "ask the user" is a report line with what to do). If two Spaces claim the same room, the first keeps it.
+- On sync: name, number and height follow the room; a Space outside its room is moved to the room's location point; a room moved to another level is reported (delete and re-sync). **Usage, exclude, glass override and merge group are never changed**; `DA_Usage` is set to `Bolig` only when empty.
+- Spaces whose room is gone are **kept** (they hold settings), get `DA_Status = Warning` and are listed.
+- Levels are matched by elevation (±0.10 m) to existing host levels. Missing levels are reported, not created (copy/monitor them).
+- The link must be **Room Bounding**; Sync offers to turn it on in the link type.
+- Revit warnings during the batch (not enclosed, duplicate numbers) are suppressed and summarised in the report.
+- With several links holding rooms, the user picks one; the choice is remembered for the Revit session.
+
+**Extraction and simplifier v1 (2d)**
+- Built from the Revit API on the linked model with its transform (no IFC). Elements in secondary design options, or past/demolished/future in the last phase, are skipped.
+- Rule table per `BuiltInCategory` in Core (`SimplifierRules`): walls, floors, roofs, ceilings → **planar faces** (a planar face with one loop = one polygon; faces with holes, e.g. walls with window openings, are triangulated); structural framing and columns → **box**, dropped below 0.3 m; windows, doors, curtain panels → **glazing**; everything else excluded (furniture, casework, plumbing, generic models, stairs, **railings in v1**, mullions).
+- Materials: slab/roof faces up → floor 0.20, down → ceiling 0.70, edges → exterior wall 0.50; ceilings 0.70; walls 0.50 (interior/exterior by wall function); structure 0.50; frames 0.70. Coplanar merging is not done in v1.
+- **Glazing** (`WindowBuilder`, unit tested): the family geometry is replaced by glass pane(s) in the plane of the largest glass face plus a frame (0.70) covering the rest of the element's extent in that plane. Both sides of a pane (and double glazing within 0.10 m) count once; separate sashes stay separate panes. No glass material found → frame factor 0.8. Reveals come from the wall's own cut geometry. Works for skylights (any plane orientation). Glass = material class "Glass", name containing "glas", or transparency ≥ 50 %. Opaque doors → closed panel 0.50; opaque curtain panels → panel 0.50.
+- **Exterior glazing per room:** `FromRoom`/`ToRoom` (last phase) where one side is a room and the other is outside; otherwise rooms found at points 0.5 and 1.0 m either side of the glass (curtain panels, skylights). Interior glazing (rooms on both sides) does not count. Rooms with no exterior glazing are **excluded – no windows**.
+- **Merge suggestions:** rooms sharing a room separation line on their boundary; chains become one group named by room numbers (e.g. `1.01+1.02`). Model check can write them to `DA_MergeGroup` in one step. (Pooling merged zones in the run comes in 2e.)
+- Floor outline = the room's finish boundary, outer loop only (inner loops such as columns are ignored in v1). Floor level = room level + base offset. Height check uses the room's unbounded height (< 2.2 m or > 8 m is reported); ceiling/slab detection is later.
+- **North:** `NorthAngleDegrees = −ProjectPosition.Angle` of the host's active location (Revit's angle is from true north to project north). **To verify in Revit** on a model with a known true north.
+- **Diagnostics export** writes `job.json` (a complete Worker job: surfaces + analysable Spaces), `modelcheck.json` and `modelcheck.txt` to `%LOCALAPPDATA%\QuickDaylight\diagnostics\<time>_<project>\`. The job can be run offline with `QuickDaylight.Worker --job job.json`.
+
 ## 2026-11-24: Phase 2b – the Space tag reads ING_DA_sDA
 
 - `ING_Tag_Space_2,0_Dagslys.rfa` shows **`ING_DA_sDA`** and **`ING_DA_10pct`**, not `DA tag`. Both come from the company file `K:\CAD\Revit\Revit 2024\05_Development\CLD\ING_SharedParameters.txt` (group "Daylight", TEXT):

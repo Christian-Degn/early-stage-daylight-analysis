@@ -19,20 +19,6 @@ public abstract class PlannedCommand : IExternalCommand
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class SyncSpacesCommand : PlannedCommand
-{
-    protected override string Feature => "Create/Sync Spaces";
-    protected override string Planned => "phase 2, step 2c";
-}
-
-[Transaction(TransactionMode.Manual)]
-public sealed class ModelCheckCommand : PlannedCommand
-{
-    protected override string Feature => "Model check";
-    protected override string Planned => "phase 2, step 2d";
-}
-
-[Transaction(TransactionMode.Manual)]
 public sealed class PreviewCommand : PlannedCommand
 {
     protected override string Feature => "Preview";
@@ -72,13 +58,6 @@ public sealed class SettingsCommand : PlannedCommand
 {
     protected override string Feature => "Settings";
     protected override string Planned => "phase 2, step 2e";
-}
-
-[Transaction(TransactionMode.Manual)]
-public sealed class DiagnosticsCommand : PlannedCommand
-{
-    protected override string Feature => "Diagnostics export";
-    protected override string Planned => "phase 2, step 2d";
 }
 
 /// <summary>Enables a button also when no document is open.</summary>

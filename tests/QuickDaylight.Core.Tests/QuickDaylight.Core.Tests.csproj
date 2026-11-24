@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <None Include="..\..\resources\weather\*.epw" Link="weather\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\resources\Dagslysberegning_shared_parameters.txt" Link="resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

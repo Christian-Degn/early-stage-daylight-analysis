@@ -1,0 +1,63 @@
+using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using QuickDaylight.Core;
+using QuickDaylight.Revit.Setup;
+
+namespace QuickDaylight.Revit.Commands;
+
+/// <summary>
+/// Checks the project and adds what is missing: shared parameters on Spaces, heatmap filled region types and the Space tag.
+/// Safe to run again; existing items are left unchanged.
+/// </summary>
+[Transaction(TransactionMode.Manual)]
+public sealed class SetupCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+    {
+        var doc = commandData.Application.ActiveUIDocument?.Document;
+        if (doc is null || doc.IsFamilyDocument)
+        {
+            TaskDialog.Show("Quick Daylight", "Open a project (not a family) and run Setup again.");
+            return Result.Cancelled;
+        }
+
+        var report = new SetupReport();
+        Family? tag;
+        using (var group = new TransactionGroup(doc, "Quick Daylight: Setup"))
+        {
+            group.Start();
+            using (var t = new Transaction(doc, "Quick Daylight: Setup"))
+            {
+                t.Start();
+                SharedParameterSetup.Run(doc, AddinPaths.SharedParameterFile, report);
+                FilledRegionSetup.Run(doc, report);
+                tag = SpaceTagSetup.Load(doc, AddinPaths.SpaceTagFamily, report);
+                if (t.Commit() != TransactionStatus.Committed)
+                {
+                    group.RollBack();
+                    TaskDialog.Show("Quick Daylight", "Setup failed: Revit did not accept the changes.");
+                    return Result.Failed;
+                }
+            }
+
+            group.Assimilate();
+        }
+
+        // EditFamily cannot run inside a transaction.
+        if (tag is not null)
+        {
+            SpaceTagSetup.CheckReadsDaTag(doc, tag, report);
+        }
+
+        new TaskDialog("Quick Daylight")
+        {
+            MainInstruction = report.Warnings > 0
+                ? $"Setup finished with {report.Warnings} warning(s)."
+                : report.Created > 0 ? "Setup finished. The project is ready." : "Nothing to do. The project is already set up.",
+            MainContent = report.ToString(),
+            FooterText = Disclaimer.Text,
+        }.Show();
+        return Result.Succeeded;
+    }
+}

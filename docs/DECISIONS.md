@@ -2,6 +2,16 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-24: Phase 2b – Setup
+
+- **Parameter list in Core:** `ParameterSchema` (Core/Output) is the single list of names, GUIDs and types. A unit test checks that `resources/Dagslysberegning_shared_parameters.txt` matches it exactly.
+- **Shared parameter file:** the 11 `DA_*` parameters from brief 8.1 were added with new fixed GUIDs in a new group **"Quick Daylight"**. `DA tag` and `DA number` keep their GUIDs and group "Room tag parameter". The file is still UTF-16 LE with BOM, like Revit writes it. Types: `DA_sDA` INTEGER, `DA_Exclude` YESNO, the rest TEXT.
+- **Binding:** Setup points Revit at the bundled file only while it reads the definitions, then restores the user's own shared parameter file setting (also on errors). All parameters are **instance** parameters on **MEP Spaces**, in the parameter group *Analysis Results*. `DA tag` is also bound to Spaces; if a project already has it on Rooms, Spaces are added to the existing binding. **`DA number` is not added** to projects (legacy).
+- **Conflicts are reported, not fixed:** a different parameter with the same name, or a type parameter with our GUID, gives a warning and is left alone.
+- **Filled region types:** `DA_00-10` … `DA_90-100` = **10 bands** (the brief says "11 bands" but the names give 10; to confirm). Created by duplicating any existing filled region type: solid fill found by property (not by its language-dependent name), band colour, no background, not masking, line weight 1. Existing types with these names are left unchanged, so users can adjust colours. **Colours are provisional** (blue → yellow → red) until the current legend's colours are supplied.
+- **Space tag:** loaded only if no family with its name is in the project (never overwritten). After loading, Setup opens the family and checks that it has the shared parameter `DA tag` (by GUID), and warns if not.
+- **Re-running Setup** is safe: everything is checked first, and only missing items are added. One undo step.
+
 ## 2026-11-24: Phase 2a – add-in skeleton
 
 - **Revit API references:** NuGet `Nice3point.Revit.Api.RevitAPI` / `RevitAPIUI`, the **oldest release of each year** (2025.0.2, 2026.0.4), with `ExcludeAssets="runtime"` so Revit's own DLLs are never copied. Building against the oldest update keeps the add-in from using API that only exists in later updates. CI builds both years without Revit installed.

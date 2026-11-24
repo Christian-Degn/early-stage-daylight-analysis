@@ -19,13 +19,6 @@ public abstract class PlannedCommand : IExternalCommand
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class SetupCommand : PlannedCommand
-{
-    protected override string Feature => "Setup";
-    protected override string Planned => "phase 2, step 2b";
-}
-
-[Transaction(TransactionMode.Manual)]
 public sealed class SyncSpacesCommand : PlannedCommand
 {
     protected override string Feature => "Create/Sync Spaces";

@@ -10,7 +10,13 @@ public static class RadianceLocator
     public const string EnvironmentVariable = "QUICKDAYLIGHT_RADIANCE";
 
     /// <summary>Returns the Radiance install folder (the one holding bin/rcontrib.exe), or null if not found.</summary>
-    public static string? Find()
+    public static string? Find() => Find(AppContext.BaseDirectory);
+
+    /// <summary>
+    /// As <see cref="Find()"/>, but searches upwards from <paramref name="startDirectory"/>. Use this from the Revit
+    /// add-in, where <see cref="AppContext.BaseDirectory"/> is Revit's own folder.
+    /// </summary>
+    public static string? Find(string startDirectory)
     {
         var fromEnv = Environment.GetEnvironmentVariable(EnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(fromEnv) && IsRadianceFolder(fromEnv))
@@ -18,7 +24,7 @@ public static class RadianceLocator
             return fromEnv;
         }
 
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        for (var dir = new DirectoryInfo(startDirectory); dir is not null; dir = dir.Parent)
         {
             var candidate = Path.Combine(dir.FullName, "bin", "radiance");
             if (IsRadianceFolder(candidate))

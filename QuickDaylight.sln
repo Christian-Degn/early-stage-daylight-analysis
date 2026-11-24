@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuickDaylight.Core.Tests", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuickDaylight.Radiance.Tests", "tests\QuickDaylight.Radiance.Tests\QuickDaylight.Radiance.Tests.csproj", "{17A18441-A46A-4AD9-A86F-8F42D9BCE88C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuickDaylight.Revit", "src\QuickDaylight.Revit\QuickDaylight.Revit.csproj", "{94487666-616C-4806-A072-CD0584772AD5}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -46,6 +48,10 @@ Global
 		{17A18441-A46A-4AD9-A86F-8F42D9BCE88C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{17A18441-A46A-4AD9-A86F-8F42D9BCE88C}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{17A18441-A46A-4AD9-A86F-8F42D9BCE88C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{94487666-616C-4806-A072-CD0584772AD5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{94487666-616C-4806-A072-CD0584772AD5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{94487666-616C-4806-A072-CD0584772AD5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{94487666-616C-4806-A072-CD0584772AD5}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{C0980E94-E4AF-4DFB-9969-99AB3EE5863F} = {F15C3682-3581-4C6E-98B0-5F5D92D1B59D}
@@ -53,5 +59,6 @@ Global
 		{CB168DB1-EC2C-4105-B2E9-B09F0C4E0C2A} = {F15C3682-3581-4C6E-98B0-5F5D92D1B59D}
 		{C296924A-6A7E-4EE3-AF1F-6B49A9C5D48F} = {0385370D-3DFB-4F26-A2C8-BBC476714D11}
 		{17A18441-A46A-4AD9-A86F-8F42D9BCE88C} = {0385370D-3DFB-4F26-A2C8-BBC476714D11}
+		{94487666-616C-4806-A072-CD0584772AD5} = {F15C3682-3581-4C6E-98B0-5F5D92D1B59D}
 	EndGlobalSection
 EndGlobal

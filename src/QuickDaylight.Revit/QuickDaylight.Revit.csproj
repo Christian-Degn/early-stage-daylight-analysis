@@ -1,0 +1,88 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Revit add-in. One codebase, one build configuration per Revit version:
+      Debug / Release            → Revit 2025 (default; what the solution and CI build)
+      "Debug R25" / "Release R25" → Revit 2025
+      "Debug R26" / "Release R26" → Revit 2026
+    Debug builds on a developer machine deploy to %APPDATA%\Autodesk\Revit\Addins\<year>\ (not on CI).
+  -->
+
+  <PropertyGroup>
+    <Configurations>Debug;Release;Debug R25;Release R25;Debug R26;Release R26</Configurations>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>QuickDaylight.Revit</RootNamespace>
+    <AssemblyName>QuickDaylight.Revit</AssemblyName>
+    <!-- Revit loads add-ins into its own process; copy dependencies, not Revit itself. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <RevitVersion Condition="$(Configuration.Contains('R26'))">2026</RevitVersion>
+    <RevitVersion Condition="'$(RevitVersion)' == ''">2025</RevitVersion>
+    <DefineConstants>$(DefineConstants);REVIT$(RevitVersion)</DefineConstants>
+    <Optimize Condition="$(Configuration.StartsWith('Release'))">true</Optimize>
+    <IsDebugBuild Condition="$(Configuration.StartsWith('Debug'))">true</IsDebugBuild>
+  </PropertyGroup>
+
+  <!-- Oldest release of each year: the add-in must not use API added in later updates. -->
+  <ItemGroup Condition="'$(RevitVersion)' == '2025'">
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2025.0.2" ExcludeAssets="runtime" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2025.0.2" ExcludeAssets="runtime" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RevitVersion)' == '2026'">
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2026.0.4" ExcludeAssets="runtime" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2026.0.4" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\QuickDaylight.Core\QuickDaylight.Core.csproj" />
+    <ProjectReference Include="..\QuickDaylight.Radiance\QuickDaylight.Radiance.csproj" />
+    <!-- Built first and shipped next to the add-in (Worker\), but not referenced as an assembly. -->
+    <ProjectReference Include="..\QuickDaylight.Worker\QuickDaylight.Worker.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="QuickDaylight.addin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\resources\Dagslysberegning_shared_parameters.txt" Link="resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\resources\ING_Tag_Space_2,0_Dagslys.rfa" Link="resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
+    Package layout (output folder and deployed add-in folder):
+      QuickDaylight.Revit.dll, Core, Radiance, resources\
+      Worker\QuickDaylight.Worker.exe (+ weather\DRY_2001-2010.epw)
+      bin\radiance\   (from the repository's bin\radiance, if fetched)
+  -->
+  <Target Name="CopyWorkerAndRadiance" AfterTargets="Build">
+    <PropertyGroup>
+      <WorkerOutput>$(MSBuildProjectDirectory)\..\QuickDaylight.Worker\bin\$(Configuration)\net8.0\</WorkerOutput>
+      <RadianceSource>$(MSBuildProjectDirectory)\..\..\bin\radiance\</RadianceSource>
+    </PropertyGroup>
+    <ItemGroup>
+      <WorkerFiles Include="$(WorkerOutput)**\*" />
+      <RadianceFiles Include="$(RadianceSource)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WorkerFiles)" DestinationFiles="@(WorkerFiles->'$(OutDir)Worker\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(RadianceFiles)" DestinationFiles="@(RadianceFiles->'$(OutDir)bin\radiance\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Warning Condition="!Exists('$(RadianceSource)bin\rcontrib.exe')" Text="Radiance not found in bin\radiance. Run tools\fetch-binaries.ps1 before testing in Revit." />
+  </Target>
+
+  <!-- Local deploy for testing in Revit. Skipped on CI and in Release builds. Revit must be closed (files are locked). -->
+  <Target Name="DeployToRevit" AfterTargets="CopyWorkerAndRadiance" Condition="'$(IsDebugBuild)' == 'true' And '$(CI)' != 'true'">
+    <PropertyGroup>
+      <AddinsRoot>$(AppData)\Autodesk\Revit\Addins\$(RevitVersion)\</AddinsRoot>
+      <DeployDir>$(AddinsRoot)QuickDaylight\</DeployDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <DeployFiles Include="$(OutDir)**\*" Exclude="$(OutDir)QuickDaylight.addin" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DeployFiles)" DestinationFiles="@(DeployFiles->'$(DeployDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" ContinueOnError="true" />
+    <Copy SourceFiles="$(OutDir)QuickDaylight.addin" DestinationFolder="$(AddinsRoot)" SkipUnchangedFiles="true" ContinueOnError="true" />
+    <Message Importance="high" Text="QuickDaylight deployed to $(DeployDir)" />
+  </Target>
+
+</Project>

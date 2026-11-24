@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Quick Daylight</Name>
+    <Assembly>QuickDaylight\QuickDaylight.Revit.dll</Assembly>
+    <AddInId>6f3b8a42-1c5e-4d7a-9b2f-0e4c8d1a7b55</AddInId>
+    <FullClassName>QuickDaylight.Revit.App</FullClassName>
+    <VendorId>INGENIOERNE</VendorId>
+    <VendorDescription>INGENIØR'NE</VendorDescription>
+  </AddIn>
+</RevitAddIns>

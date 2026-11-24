@@ -36,6 +36,10 @@ jobs:
       - name: Build
         run: dotnet build QuickDaylight.sln --configuration Release --no-restore
 
+      # The solution builds the Revit add-in for 2025; also check that the 2026 configuration compiles.
+      - name: Build Revit 2026 add-in
+        run: dotnet build src/QuickDaylight.Revit --configuration "Release R26"
+
       - name: Test
         run: dotnet test QuickDaylight.sln --configuration Release --no-build --logger trx --results-directory TestResults
 

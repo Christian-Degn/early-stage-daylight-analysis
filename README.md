@@ -25,6 +25,22 @@ Radiance and Accelerad are not in git. Download Radiance (pinned 6.0.3) into `bi
 
 Radiance tests are skipped when the binaries are missing.
 
+## Test in Revit
+
+Close Revit, then build the add-in in Debug. It deploys itself (with the Worker and Radiance) to `%APPDATA%\Autodesk\Revit\Addins\<year>\`:
+
+```powershell
+dotnet build src/QuickDaylight.Revit -c Debug
+```
+
+```powershell
+dotnet build src/QuickDaylight.Revit -c "Debug R26"
+```
+
+The first is Revit 2025, the second Revit 2026. Start Revit and open the **Dagslys** tab. **About** checks that everything is in place.
+
+To remove it, delete `QuickDaylight.addin` and the `QuickDaylight` folder from that Addins folder.
+
 ## Run the shoebox
 
 ```powershell
@@ -41,7 +57,7 @@ Progress and the result are printed as JSON lines. Each run writes a folder unde
 | `src/QuickDaylight.Core` | Geometry, simplifier, materials, EPW, hours, sDA, categories (no Revit references) |
 | `src/QuickDaylight.Radiance` | Scene writer, Radiance wrappers, `IRayEngine`, CPU and Accelerad backends |
 | `src/QuickDaylight.Worker` | Out-of-process runner |
-| `src/QuickDaylight.Revit` | Revit add-in (phase 2) |
+| `src/QuickDaylight.Revit` | Revit 2025/2026 add-in: ribbon, extraction, Spaces, results |
 | `src/QuickDaylight.Preview` | WebView2 + three.js preview (phase 4) |
 | `tests/` | Unit tests and validation definitions |
 | `resources/` | Shared parameter file, tag family, default JSON |

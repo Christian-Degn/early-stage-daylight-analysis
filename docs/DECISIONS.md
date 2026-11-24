@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-24: Phase 2a – add-in skeleton
+
+- **Revit API references:** NuGet `Nice3point.Revit.Api.RevitAPI` / `RevitAPIUI`, the **oldest release of each year** (2025.0.2, 2026.0.4), with `ExcludeAssets="runtime"` so Revit's own DLLs are never copied. Building against the oldest update keeps the add-in from using API that only exists in later updates. CI builds both years without Revit installed.
+- **Build configurations:** `Debug`/`Release` = Revit 2025 (what the solution and CI build); `Debug R25`/`Release R25`, `Debug R26`/`Release R26` select the year. The year is also a compile constant (`REVIT2025`, `REVIT2026`).
+- **Package layout:** the add-in folder holds the add-in DLLs, `resources\` (shared parameter file, Space tag), `Worker\` (worker exe + `weather\DRY_2001-2010.epw`) and `bin\radiance\`. The Worker finds Radiance by searching upwards from its own folder, so the same layout works for the installer.
+- **Local deploy:** Debug builds copy the package to `%APPDATA%\Autodesk\Revit\Addins\<year>\QuickDaylight\` and the manifest to `…\Addins\<year>\`. Skipped on CI (`CI=true`) and in Release builds. Revit must be closed for the copy to replace loaded files, and restarted to load changes.
+- **Ribbon icons:** generated in code (coloured square with a short glyph), so no image files for now.
+
 ## 2026-11-24: Phase 2 planning
 
 - **Space tag:** the add-in uses `resources/ING_Tag_Space_2,0_Dagslys.rfa` (Space Tags category), not `Room_tag_DA.rfa` (a room tag cannot tag MEP Spaces). It is expected to read `DA tag`; to be confirmed in Revit.
@@ -55,6 +63,6 @@ Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decisi
 - **Repository name:** `Christian-Degn/early-stage-daylight-analysis` (private), not `QuickDaylight` as suggested in the brief. The repository already existed. Projects and namespaces still use `QuickDaylight`.
 - **SDK:** `global.json` pins .NET SDK 8.0.400 with `rollForward: latestFeature`, matching the .NET 8 target that Revit 2025 needs.
 - **Solution format:** classic `QuickDaylight.sln`, because the .NET 8 SDK cannot read `.slnx`.
-- **Revit and Preview projects:** not in the solution yet. They are added in phase 2 (Revit) and phase 4 (Preview), once the Revit API references and WebView2 setup are in place, so CI stays green until then.
+- **Revit and Preview projects:** not in the solution yet. They are added in phase 2 (Revit) and phase 4 (Preview), once the Revit API references and WebView2 setup are in place, so CI stays green until then. (Revit project added in phase 2a.)
 - **Test framework:** xUnit. Radiance tests use `[RadianceFact]`, which skips the test when the Radiance binaries are missing (as on CI).
 - **Shared build settings:** `Directory.Build.props` sets net8.0, nullable and warnings as errors for all projects.

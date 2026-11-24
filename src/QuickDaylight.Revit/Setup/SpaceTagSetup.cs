@@ -39,8 +39,8 @@ internal static class SpaceTagSetup
         return null;
     }
 
-    /// <summary>Opens the family (outside any transaction) and checks that it has the shared parameter <c>DA tag</c>.</summary>
-    public static void CheckReadsDaTag(Document doc, Family family, SetupReport report)
+    /// <summary>Opens the family (outside any transaction) and checks that it uses the tag parameter (<c>ING_DA_sDA</c>).</summary>
+    public static void CheckReadsTagParameter(Document doc, Family family, SetupReport report)
     {
         if (family.FamilyCategory?.BuiltInCategory != BuiltInCategory.OST_MEPSpaceTags)
         {
@@ -51,16 +51,29 @@ internal static class SpaceTagSetup
         try
         {
             familyDoc = doc.EditFamily(family);
-            var hasDaTag = familyDoc.FamilyManager.Parameters
-                .Cast<FamilyParameter>()
-                .Any(p => p.IsShared && p.GUID == ParameterSchema.DaTag.Guid);
-            if (hasDaTag)
+
+            // Labels in a tag family refer to shared parameters that are stored as SharedParameterElements,
+            // not as family parameters, so look at both.
+            var shared = new FilteredElementCollector(familyDoc)
+                .OfClass(typeof(SharedParameterElement))
+                .Cast<SharedParameterElement>()
+                .Select(p => (p.GuidValue, p.Name))
+                .Concat(familyDoc.FamilyManager.Parameters
+                    .Cast<FamilyParameter>()
+                    .Where(p => p.IsShared)
+                    .Select(p => (p.GUID, p.Definition.Name)))
+                .Distinct()
+                .ToList();
+
+            var tagParameter = ParameterSchema.TagParameter;
+            if (shared.Any(p => p.Item1 == tagParameter.Guid))
             {
-                report.Ok(Section, $"{family.Name} has the shared parameter DA tag.");
+                report.Ok(Section, $"{family.Name} reads {tagParameter.Name}.");
             }
             else
             {
-                report.Warn(Section, $"{family.Name} does not have the shared parameter DA tag ({ParameterSchema.DaTag.Guid}). The tag will not show sDA.");
+                var found = shared.Count == 0 ? "none" : string.Join(", ", shared.Select(p => $"{p.Item2} ({p.Item1})"));
+                report.Warn(Section, $"{family.Name} does not use {tagParameter.Name} ({tagParameter.Guid}). The tag will not show sDA. Shared parameters in the family: {found}.");
             }
         }
         catch (Exception ex)

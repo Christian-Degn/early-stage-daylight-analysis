@@ -172,7 +172,7 @@ Created automatically if missing, with fixed GUIDs:
 
 `DA_sDA` (integer %), `DA_Category` (text), `DA_Usage` (Bolig/Arbejdsrum), `DA_Exclude` (yes/no), `DA_GlassOverride` (text), `DA_MergeGroup` (text), `DA_LinkedRoomUid` (text), `DA_LastRun` (text, ISO time), `DA_Preset` (Live/Verify), `DA_Engine` (GPU/CPU), `DA_Status` (OK / Excluded / Warning).
 
-> **The GUIDs must match the existing `Dagslysberegning_shared_parameters.txt`** (in `resources/`). It holds `DA tag` (text the tag reads, e.g. `55%`; written by the add-in) and `DA number` (legacy sDA value, not written). Add new parameters for the rest. See `docs/DECISIONS.md`.
+> **The GUIDs must match the existing `Dagslysberegning_shared_parameters.txt`** (in `resources/`). The Space tag reads the company parameter `ING_DA_sDA` (text, e.g. `55%`; written by the add-in) and `ING_DA_10pct`, both from `ING_SharedParameters.txt` with their company GUIDs. `DA tag` and `DA number` are legacy (old room tag) and not written. Add new parameters for the rest. See `docs/DECISIONS.md`.
 
 ### 8.2 Categories (configurable thresholds)
 

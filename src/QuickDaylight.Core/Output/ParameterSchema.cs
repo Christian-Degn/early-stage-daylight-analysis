@@ -23,11 +23,22 @@ public sealed record SharedParameterSpec(
 public static class ParameterSchema
 {
     public const string LegacyGroup = "Room tag parameter";
+    public const string CompanyGroup = "Daylight";
     public const string Group = "Quick Daylight";
 
-    // Existing parameters from Dagslysberegning_shared_parameters.txt (GUIDs must stay).
+    // Existing parameters from Dagslysberegning_shared_parameters.txt (GUIDs must stay). Used by the old room tag only.
     public static readonly SharedParameterSpec DaTag = new(
         "DA tag", new("4ef01154-aa29-4dc0-9b81-89ed5498b49d"), SharedParameterType.Text, LegacyGroup,
+        "", BindToSpaces: false);
+
+    // Company parameters from ING_SharedParameters.txt (group "Daylight"), read by ING_Tag_Space_2,0_Dagslys.rfa.
+    // Name, GUID and type must match the company file.
+    public static readonly SharedParameterSpec IngDaSda = new(
+        "ING_DA_sDA", new("166bc3ef-96e4-49d0-8290-6f65fcf4fb23"), SharedParameterType.Text, CompanyGroup,
+        "");
+
+    public static readonly SharedParameterSpec IngDa10Pct = new(
+        "ING_DA_10pct", new("34e5c0d6-caba-497c-b971-2cf24da11ff2"), SharedParameterType.Text, CompanyGroup,
         "");
 
     public static readonly SharedParameterSpec DaNumber = new(
@@ -82,12 +93,15 @@ public static class ParameterSchema
     /// <summary>All parameters in file order.</summary>
     public static IReadOnlyList<SharedParameterSpec> All { get; } =
     [
-        DaTag, DaNumber, Sda, Category, Usage, Exclude, GlassOverride, MergeGroup, LinkedRoomUid, LastRun, Preset, Engine, Status,
+        DaTag, DaNumber, IngDaSda, IngDa10Pct, Sda, Category, Usage, Exclude, GlassOverride, MergeGroup, LinkedRoomUid, LastRun, Preset, Engine, Status,
     ];
 
     /// <summary>Parameters that Setup adds to MEP Spaces.</summary>
     public static IEnumerable<SharedParameterSpec> SpaceParameters => All.Where(p => p.BindToSpaces);
 
-    /// <summary>Text written to <c>DA tag</c>, e.g. "55%".</summary>
+    /// <summary>The parameter the Space tag shows; the add-in writes <see cref="TagText"/> to it.</summary>
+    public static SharedParameterSpec TagParameter => IngDaSda;
+
+    /// <summary>Text written to the tag parameter, e.g. "55%".</summary>
     public static string TagText(int sdaPercent) => $"{sdaPercent}%";
 }

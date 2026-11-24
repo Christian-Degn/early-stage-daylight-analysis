@@ -20,7 +20,19 @@ public class OutputTests
         Assert.Equal(new Guid("4ef01154-aa29-4dc0-9b81-89ed5498b49d"), ParameterSchema.DaTag.Guid);
         Assert.Equal(new Guid("d0f5de76-9517-4090-99e9-90507b6b4311"), ParameterSchema.DaNumber.Guid);
         Assert.False(ParameterSchema.DaNumber.BindToSpaces);
-        Assert.Contains(ParameterSchema.DaTag, ParameterSchema.SpaceParameters);
+        Assert.False(ParameterSchema.DaTag.BindToSpaces);
+    }
+
+    [Fact]
+    public void Tag_parameter_matches_company_shared_parameter()
+    {
+        // From K:\CAD\Revit\Revit 2024\05_Development\CLD\ING_SharedParameters.txt
+        Assert.Equal("ING_DA_sDA", ParameterSchema.TagParameter.Name);
+        Assert.Equal(new Guid("166bc3ef-96e4-49d0-8290-6f65fcf4fb23"), ParameterSchema.TagParameter.Guid);
+        Assert.Equal(SharedParameterType.Text, ParameterSchema.TagParameter.Type);
+        Assert.Equal(new Guid("34e5c0d6-caba-497c-b971-2cf24da11ff2"), ParameterSchema.IngDa10Pct.Guid);
+        Assert.Contains(ParameterSchema.IngDaSda, ParameterSchema.SpaceParameters);
+        Assert.Contains(ParameterSchema.IngDa10Pct, ParameterSchema.SpaceParameters);
     }
 
     [Fact]

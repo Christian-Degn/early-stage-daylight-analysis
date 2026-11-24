@@ -47,7 +47,7 @@ public sealed class SetupCommand : IExternalCommand
         // EditFamily cannot run inside a transaction.
         if (tag is not null)
         {
-            SpaceTagSetup.CheckReadsDaTag(doc, tag, report);
+            SpaceTagSetup.CheckReadsTagParameter(doc, tag, report);
         }
 
         new TaskDialog("Quick Daylight")

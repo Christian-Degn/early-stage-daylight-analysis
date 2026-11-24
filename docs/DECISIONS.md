@@ -2,6 +2,15 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-24: Phase 2b – the Space tag reads ING_DA_sDA
+
+- `ING_Tag_Space_2,0_Dagslys.rfa` shows **`ING_DA_sDA`** and **`ING_DA_10pct`**, not `DA tag`. Both come from the company file `K:\CAD\Revit\Revit 2024\05_Development\CLD\ING_SharedParameters.txt` (group "Daylight", TEXT):
+  - `ING_DA_sDA` `166bc3ef-96e4-49d0-8290-6f65fcf4fb23`: **the add-in writes the tag text here** (e.g. `55%`).
+  - `ING_DA_10pct` `34e5c0d6-caba-497c-b971-2cf24da11ff2`: added to Spaces so the tag label resolves; **not written yet** (meaning to be confirmed).
+- They are copied into the bundled shared parameter file with the same name, GUID and type, so projects that already use the company file get the same parameter.
+- `DA tag` (and `DA number`) stay in the file for the old room tag but are **no longer added to Spaces**. This replaces the earlier "DA tag is written" mapping.
+- The tag check looks at the family's `SharedParameterElement`s (where label parameters live in a tag family) as well as its family parameters, and lists what it found if the tag parameter is missing.
+
 ## 2026-11-24: Phase 2b – Setup
 
 - **Parameter list in Core:** `ParameterSchema` (Core/Output) is the single list of names, GUIDs and types. A unit test checks that `resources/Dagslysberegning_shared_parameters.txt` matches it exactly.

@@ -55,7 +55,8 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
         }
 
         var runId = $"{started:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
-        var runFolder = Path.Combine(options.RunsRoot, runId);
+        // Absolute: Radiance programs run with the scene/sky folder as working directory.
+        var runFolder = Path.GetFullPath(Path.Combine(options.RunsRoot, runId));
         var sceneFolder = Path.Combine(runFolder, "scene");
         Directory.CreateDirectory(sceneFolder);
         await File.WriteAllTextAsync(Path.Combine(runFolder, "job.json"), JsonSerializer.Serialize(resolved, Json.Options), cancellationToken)

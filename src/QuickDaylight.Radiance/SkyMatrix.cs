@@ -72,6 +72,7 @@ public sealed class SkyMatrix
             }
         }
 
+        workDir = Path.GetFullPath(workDir);
         Directory.CreateDirectory(workDir);
         var weaPath = Path.Combine(workDir, "weather.wea");
         File.WriteAllText(weaPath, WeaWriter.ToWea(epw));

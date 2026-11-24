@@ -2,6 +2,17 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-24: Bundled weather file and provided resources
+
+- **Weather file is bundled.** `resources/weather/DRY_2001-2010.epw` (Danish reference year, DMI) is committed and shipped with the add-in and worker as the default weather file. This replaces the brief's "don't commit it". Reason: the repository is private and the tool stays inside INGENIØR'NE, so this is internal use. **Do not distribute the installer or repository outside the company** without checking DMI's terms. Users can still pick another EPW in settings (stored per user).
+- The EPW has 8760 hourly rows; global horizontal illuminance is non-zero in 4803 hours, so the default ranking key (illuminance) is well defined for the 4380-hour selection.
+- The file is stored byte-for-byte (`.gitattributes`: `-text`). The worker copies it to `<output>/weather/`.
+- **Shared parameter file** `resources/Dagslysberegning_shared_parameters.txt` (UTF-16, kept binary in git) holds only two parameters in group "Room tag parameter":
+  - `DA tag` (TEXT) `4ef01154-aa29-4dc0-9b81-89ed5498b49d`
+  - `DA number` (NUMBER) `d0f5de76-9517-4090-99e9-90507b6b4311`
+
+  **Open (phase 2):** how these map to `DA_sDA` / the tag text, and whether the tag family `Room_tag_DA.rfa` reads them. The other `DA_*` parameters will be added to this file with new GUIDs.
+
 ## 2026-11-24: Phase 0 setup
 
 - **Repository name:** `Christian-Degn/early-stage-daylight-analysis` (private), not `QuickDaylight` as suggested in the brief. The repository already existed. Projects and namespaces still use `QuickDaylight`.

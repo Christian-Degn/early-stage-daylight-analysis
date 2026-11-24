@@ -44,7 +44,7 @@ An engineer at INGENIØR'NE opens an analysis project, links the architect's (AR
 - **Per Space:** sDA = share of sensor points with DA ≥ **50%**, shown as an integer percentage.
 - **Edge zone:** 0.5 m from the room boundary (configurable).
 - **Grid height:** **0.50 m for Bolig (default)**, **0.85 m for Arbejdsrum**. Set per Space.
-- **Weather file:** Danish reference year `DRY_2001-2010_epw.epw`. **Don't commit it** (licensing). The user selects the path in settings, and the path is stored per user.
+- **Weather file:** Danish reference year, bundled as `resources/weather/DRY_2001-2010.epw` and used by default (internal use only; see `docs/DECISIONS.md`). The user can select another EPW in settings; that path is stored per user.
 - **North:** read from the linked ARK model's True North / shared coordinates by default. Can be overridden (section 6.4).
 
 ### 3.2 Method: daylight coefficients (2-phase), designed to support 3-phase later
@@ -219,7 +219,7 @@ QuickDaylight/
 
 - Revit API references come from NuGet packages, or local references set via an MSBuild property. CI builds Core, Radiance and Worker and runs their tests on `windows-latest`. Building the Revit project in CI is optional.
 - Multi-target Revit versions through build configurations (`R25`, `R26`, …) from one codebase.
-- `.gitignore` must exclude: `bin/radiance`, `bin/accelerad`, `*.epw`, `*.rvt`, `*.rfa` except files under `resources/`, run folders, and user settings.
+- `.gitignore` must exclude: `bin/radiance`, `bin/accelerad`, `*.epw` except under `resources/weather/`, `*.rvt`, `*.rfa` except files under `resources/`, run folders, and user settings.
 
 ## 10. Phases and acceptance criteria
 
@@ -266,9 +266,9 @@ QuickDaylight/
 
 ## 12. Files I will provide
 
-- `Dagslysberegning_shared_parameters.txt` → `resources/`
-- `Room_tag_DA.rfa` → `resources/`
-- Path to `DRY_2001-2010_epw.epw` (local only)
+- `Dagslysberegning_shared_parameters.txt` → `resources/` (added)
+- `Room_tag_DA.rfa` → `resources/` (added)
+- `DRY_2001-2010.epw` → `resources/weather/` (added, internal use only)
 - Verified sDA results for the validation projects (CSV: level, room number, name, sDA)
 
 Start with **phase 0**: propose the repository name, solution structure and CI setup, and wait for my OK before creating the GitHub repository.

@@ -489,8 +489,9 @@ $RECYCLE.BIN/
 bin/radiance/
 bin/accelerad/
 
-# Weather files (licensed; path is set per user)
+# Weather files. Only the bundled DRY file under resources/weather/ is committed (internal use only)
 *.epw
+!resources/weather/*.epw
 
 # Revit models and families (client data); only families under resources/ are committed
 *.rvt

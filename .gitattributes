@@ -1,0 +1,9 @@
+# Default: normalise text line endings
+* text=auto
+
+# Keep data files byte-for-byte as provided
+*.epw -text
+*.rfa binary
+*.rvt binary
+# Revit shared parameter files are UTF-16
+resources/*shared_parameters*.txt binary

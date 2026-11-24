@@ -9,4 +9,9 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
 
+  <!-- Bundled default weather file (internal use only), copied to <output>/weather/ -->
+  <ItemGroup>
+    <None Include="..\..\resources\weather\*.epw" Link="weather\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

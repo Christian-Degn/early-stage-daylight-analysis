@@ -74,6 +74,10 @@ public static class Br18
         new GlassMaterial(DefaultGlass, Glass.Default.Lt),
     ];
 
-    /// <summary>Ground reflectance used for the sky's ground hemisphere (natural surroundings, 0.10).</summary>
-    public const double GroundReflectance = 0.10;
+    /// <summary>
+    /// Reflectance of the sky's ground hemisphere (the implicit ground plane below the horizon) when no terrain
+    /// is modelled. 0.20 matches Honeybee's default sky matrix, which the verified calculations use with no
+    /// terrain defined. Explicitly modelled terrain uses <see cref="Terrain"/> (0.10).
+    /// </summary>
+    public const double GroundReflectance = 0.20;
 }

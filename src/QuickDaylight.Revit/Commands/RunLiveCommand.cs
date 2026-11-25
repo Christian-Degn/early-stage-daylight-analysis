@@ -398,17 +398,26 @@ internal sealed class ResultWriter : IExternalEventHandler
 /// <summary>Places the Early Stage Daylight Space tag in the chosen plan views.</summary>
 internal static class TagPlacer
 {
+    /// <summary>Type of ING_Tag_Space_2,0_Dagslys that shows ING_DA_sDA.</summary>
+    public const string SdaTypeName = "Space Name, Number, sDA";
+
     /// <returns>Number of tags placed.</returns>
     public static int Place(Document doc, IReadOnlyList<Space> spaces, IReadOnlyList<string> viewIds, StringBuilder log)
     {
         var familyName = Path.GetFileNameWithoutExtension(AddinPaths.SpaceTagFamily);
         var family = new FilteredElementCollector(doc).OfClass(typeof(Family)).Cast<Family>().FirstOrDefault(f => f.Name == familyName);
-        var symbolId = family?.GetFamilySymbolIds().FirstOrDefault();
-        if (symbolId is null)
+        // The family has a "…, sDA" and a "…, 10pct" type; the analysis result is the sDA one.
+        var symbols = family?.GetFamilySymbolIds().Select(id => doc.GetElement(id)).OfType<FamilySymbol>().ToList() ?? [];
+        var symbol = symbols.FirstOrDefault(s => s.Name == SdaTypeName)
+            ?? symbols.FirstOrDefault(s => s.Name.EndsWith("sDA", StringComparison.OrdinalIgnoreCase))
+            ?? symbols.FirstOrDefault(s => !s.Name.Contains("10pct", StringComparison.OrdinalIgnoreCase));
+        if (symbol is null)
         {
-            log.AppendLine($"⚠ Tags not placed: the family {familyName} is not loaded. Run Setup.");
+            log.AppendLine($"⚠ Tags not placed: the family {familyName} with the type \"{SdaTypeName}\" is not loaded. Run Setup.");
             return 0;
         }
+
+        var symbolId = symbol.Id;
 
         var placed = 0;
         foreach (var uid in viewIds)
@@ -419,11 +428,12 @@ internal static class TagPlacer
             }
 
             // SpaceTag cannot be used with OfClass (it is not a native Revit class): filter by category instead.
-            var tagged = new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_MEPSpaceTags).WhereElementIsNotElementType().OfType<SpaceTag>()
+            // A Space that already has a tag of this family (either type) is not tagged again.
+            var ours = new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_MEPSpaceTags).WhereElementIsNotElementType().OfType<SpaceTag>()
                 .Where(t => t.GetTypeId() == symbolId || (doc.GetElement(t.GetTypeId()) as FamilySymbol)?.FamilyName == familyName)
-                .Select(t => t.Space?.Id)
-                .Where(id => id is not null)
-                .ToHashSet();
+                .ToList();
+            var tagged = ours.Select(t => t.Space?.Id).Where(id => id is not null).ToHashSet();
+            var otherType = ours.Count(t => t.GetTypeId() != symbolId);
 
             var onLevel = spaces.Where(s => s.LevelId == view.GenLevel.Id).ToList();
             var before = placed;
@@ -442,7 +452,8 @@ internal static class TagPlacer
                 }
             }
 
-            log.AppendLine($"Tags in \"{view.Name}\": {placed - before} placed, {onLevel.Count(s => tagged.Contains(s.Id))} already there ({onLevel.Count} analysed Spaces on {view.GenLevel.Name}).");
+            log.AppendLine($"Tags in \"{view.Name}\": {placed - before} placed, {onLevel.Count(s => tagged.Contains(s.Id))} already there ({onLevel.Count} analysed Spaces on {view.GenLevel.Name})." +
+                (otherType > 0 ? $" {otherType} existing tag(s) use another type than \"{SdaTypeName}\" and were left unchanged." : ""));
         }
 
         if (viewIds.Count == 0)

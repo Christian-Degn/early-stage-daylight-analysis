@@ -76,9 +76,17 @@ public class SpaceSyncTests
     }
 
     [Fact]
-    public void Fallback_needs_similar_area()
+    public void Fallback_ignores_area_when_the_space_lies_in_the_room()
     {
-        var plan = SpaceSyncPlanner.Plan([Room("a", "1.01", 0)], [Space(7, null, "1.01", 0, area: 30)]);
+        // Spaces placed automatically by Revit may be bounded differently from the ARK room.
+        var plan = SpaceSyncPlanner.Plan([Room("a", "1.01", 0)], [Space(7, null, "Space 9", 0, area: 30)]);
+        Assert.Equal(SyncActionKind.Adopt, Assert.Single(plan).Kind);
+    }
+
+    [Fact]
+    public void Fallback_needs_similar_area_without_room_outline()
+    {
+        var plan = SpaceSyncPlanner.Plan([Room("a", "1.01", 0) with { Floor = null }], [Space(7, null, "1.01", 0, area: 30)]);
         Assert.Contains(plan, a => a.Kind == SyncActionKind.Create);
         Assert.Contains(plan, a => a.Kind == SyncActionKind.Orphan);
     }
@@ -134,6 +142,71 @@ public class SpaceSyncTests
     [InlineData(-0.05, 0)]
     public void Levels_match_by_elevation(double elevation, int expected) =>
         Assert.Equal(expected, LevelMatcher.Match(elevation, [0, 3, 6]));
+}
+
+public class ZoneLocatorTests
+{
+    private static Zone Box(string id, double x0, double y0, double x1, double y1, double z0 = 0, double z1 = 3) =>
+        new(id, new Polygon2([new(x0, y0), new(x1, y0), new(x1, y1), new(x0, y1)]), z0, z1);
+
+    // Two rooms side by side (x 0–4 and 4–8), facade at y = 0 facing -Y, second storey above.
+    private static readonly ZoneLocator Locator = new([Box("A", 0, 0, 4, 5), Box("B", 4, 0, 8, 5), Box("A2", 0, 0, 4, 5, 3, 6)]);
+
+    [Fact]
+    public void Finds_zone_by_plan_and_height()
+    {
+        Assert.Equal("A", Locator.Find(new(1, 1, 1.5f))!.Id);
+        Assert.Equal("A2", Locator.Find(new(1, 1, 4.5f))!.Id);
+        Assert.Null(Locator.Find(new(1, -1, 1.5f)));
+    }
+
+    [Fact]
+    public void Facade_window_is_exterior_for_the_room_behind_it()
+    {
+        var (side, zone) = Locator.Classify(new(2, -0.15f, 1.5f), new(0, -1, 0));
+        Assert.Equal(GlazingSide.Exterior, side);
+        Assert.Equal("A", zone!.Id);
+    }
+
+    [Fact]
+    public void Normal_direction_does_not_matter()
+    {
+        Assert.Equal("A", Locator.Classify(new(2, -0.15f, 1.5f), new(0, 1, 0)).Zone!.Id);
+    }
+
+    [Fact]
+    public void Window_between_two_zones_is_interior()
+    {
+        Assert.Equal(GlazingSide.Interior, Locator.Classify(new(4, 2, 1.5f), new(1, 0, 0)).Side);
+    }
+
+    [Fact]
+    public void Window_next_to_an_unzoned_room_is_interior()
+    {
+        // Room of the linked model without a Space on the outside of the glass.
+        var (side, _) = Locator.Classify(new(2, -0.15f, 1.5f), new(0, -1, 0), p => p.Y < 0);
+        Assert.Equal(GlazingSide.Interior, side);
+    }
+
+    [Fact]
+    public void Skylight_assigns_the_zone_below()
+    {
+        var (side, zone) = Locator.Classify(new(2, 2, 6.1f), new(0, 0, 1));
+        Assert.Equal(GlazingSide.Exterior, side);
+        Assert.Equal("A2", zone!.Id);
+    }
+
+    [Fact]
+    public void Window_away_from_zones_has_no_zone() =>
+        Assert.Equal(GlazingSide.NoZone, Locator.Classify(new(20, 20, 1.5f), new(0, -1, 0)).Side);
+
+    [Theory]
+    [InlineData(0.0, 2.0, 3.2)]
+    [InlineData(3.2, 2.0, 6.4)]
+    [InlineData(6.4, 2.0, 10.4)]
+    [InlineData(0.0, 5.0, 5.0)]
+    public void Top_is_next_level_or_own_height(double floor, double own, double expected) =>
+        Assert.Equal(expected, ZoneLocator.TopOf(floor, own, [0, 3.2, 6.4]), 6);
 }
 
 public class MergeSuggestionTests
@@ -284,4 +357,14 @@ public class SimplifierRuleTests
 
     [Fact]
     public void Box_has_six_faces() => Assert.Equal(6, SimplifierRules.Box("c", Br18.InteriorWall, Vector3.Zero, Vector3.One).Count);
+}
+
+public class ReportTests
+{
+    [Theory]
+    [InlineData(0.0, "same as project north (0.0°)")]
+    [InlineData(12.0, "12.0° west of project north (counter-clockwise)")]
+    [InlineData(-30.5, "30.5° east of project north (clockwise)")]
+    public void North_is_described_in_words(double degrees, string expected) =>
+        Assert.Equal(expected, ModelCheckReport.NorthText(degrees).Replace(',', '.'));
 }

@@ -59,7 +59,7 @@ public sealed record SyncTolerances
     /// <summary>Level elevations closer than this count as the same level (metres).</summary>
     public double Level { get; init; } = 0.10;
 
-    /// <summary>Fallback match: relative area difference allowed.</summary>
+    /// <summary>Fallback match for rooms without an outline: relative area difference allowed.</summary>
     public double AreaRelative { get; init; } = 0.10;
 
     /// <summary>Fallback match without a floor outline: max distance between location points (metres).</summary>
@@ -92,7 +92,7 @@ public static class SpaceSyncPlanner
         }
 
         // 2. Fallback for rooms without a Space: free Spaces (no UniqueId, or one that no longer exists, or a duplicate)
-        //    on the same level, inside the room (or close to it), with a similar area. Number decides between several.
+        //    on the same level whose location lies in the room. Number decides between several.
         var free = spaces.Where(s => !used.Contains(s.Id)).ToList();
         foreach (var room in rooms.Where(r => !matchedRooms.Contains(r.UniqueId)))
         {
@@ -100,7 +100,9 @@ public static class SpaceSyncPlanner
                 .Where(s => !used.Contains(s.Id))
                 .Where(s => Math.Abs(s.LevelElevation - room.LevelElevation) <= tol.Level)
                 .Where(s => IsNear(room, s, tol))
-                .Where(s => s.Area <= 0 || room.Area <= 0 || Math.Abs(s.Area - room.Area) <= tol.AreaRelative * room.Area)
+                // Inside the room's outline is enough (Spaces placed by Revit are often bounded differently);
+                // area only decides when the room has no outline.
+                .Where(s => room.Floor is not null || s.Area <= 0 || room.Area <= 0 || Math.Abs(s.Area - room.Area) <= tol.AreaRelative * room.Area)
                 .ToList();
 
             if (candidates.Count > 1)

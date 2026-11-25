@@ -11,8 +11,9 @@ using QuickDaylight.Revit.Ui;
 namespace QuickDaylight.Revit.Commands;
 
 /// <summary>
-/// Creates one MEP Space per placed, enclosed room in the linked model and keeps them in sync (brief section 4).
-/// Settings stored on Spaces (usage, exclude, glass override, merge group) are never changed.
+/// Links existing MEP Spaces to the rooms of the linked model and, if the user agrees, creates Spaces for rooms
+/// that have none. Existing Spaces are never renamed, renumbered, moved, resized or deleted: they may belong to
+/// another discipline (e.g. a ventilation model). Spaces are analysed whether or not they have a room.
 /// </summary>
 [Transaction(TransactionMode.Manual)]
 public sealed class SyncSpacesCommand : IExternalCommand
@@ -64,11 +65,32 @@ public sealed class SyncSpacesCommand : IExternalCommand
 
         var plan = SpaceSyncPlanner.Plan(usable.Select(r => r.Info).ToList(), spaces.Select(ToInfo).ToList());
 
-        var report = new StringBuilder();
+        // Creating Spaces changes the model of whoever owns the Spaces, so ask first.
+        var toCreate = plan.Where(a => a.Kind == SyncActionKind.Create).ToList();
+        var create = false;
+        if (toCreate.Count > 0)
+        {
+            var dialog = new TaskDialog("Quick Daylight")
+            {
+                MainInstruction = $"{toCreate.Count} room(s) in the linked model have no Space.",
+                MainContent = "Create Spaces for them? Name and number are copied from the room.\n\n" +
+                              "Choose No in a model where the Spaces belong to another discipline. Rooms without a Space are not analysed.",
+                CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No | TaskDialogCommonButtons.Cancel,
+                DefaultButton = spaces.Count == 0 ? TaskDialogResult.Yes : TaskDialogResult.No,
+            };
+            var answer = dialog.Show();
+            if (answer == TaskDialogResult.Cancel)
+            {
+                return Result.Cancelled;
+            }
+
+            create = answer == TaskDialogResult.Yes;
+        }
+
         var counts = new Dictionary<string, int>();
         void Count(string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
         var problems = new List<string>();
-        var touched = new List<(Space Space, LinkedRoom Room)>();
+        var created = new List<(Space Space, LinkedRoom Room)>();
 
         WarningSwallower swallower;
         using (var t = WarningSwallower.Start(doc, "Quick Daylight: Sync Spaces", out swallower))
@@ -84,65 +106,77 @@ public sealed class SyncSpacesCommand : IExternalCommand
                 var space = action.Space is null ? null : spaceById[action.Space.Id];
                 switch (action.Kind)
                 {
+                    case SyncActionKind.Create when !create:
+                        Count("rooms without a Space (not created)");
+                        break;
+
                     case SyncActionKind.Create:
                         var levelIndex = LevelMatcher.Match(room!.Info.LevelElevation, levelZ);
                         if (levelIndex < 0)
                         {
-                            Count("skipped – no level");
-                            problems.Add($"{Label(room.Info)}: no host level at {room.Info.LevelElevation:0.00} m. Create or copy/monitor the level, then sync again.");
+                            Count("rooms skipped – no level");
+                            problems.Add($"{Label(room.Info)}: no level at {room.Info.LevelElevation:0.00} m in this project. Create or copy/monitor the level, then sync again.");
                             break;
                         }
 
-                        var created = Create(doc, levels[levelIndex], room, link);
-                        touched.Add((created, room));
-                        Count("created");
+                        created.Add((Create(doc, levels[levelIndex], room, link), room));
+                        Count("Spaces created");
                         break;
 
-                    case SyncActionKind.Update or SyncActionKind.Adopt:
-                        Update(space!, room!, action.Changes, link, problems);
-                        touched.Add((space!, room!));
-                        Count(action.Kind == SyncActionKind.Adopt ? "re-linked (matched by position)" : "updated");
-                        break;
-
-                    case SyncActionKind.Unchanged:
+                    case SyncActionKind.Adopt:
+                        SpaceParameters.SetText(space!, ParameterSchema.LinkedRoomUid, room!.Info.UniqueId);
                         EnsureUsage(space!);
-                        Count("unchanged");
+                        Count("Spaces linked to a room (by position)");
+                        break;
+
+                    case SyncActionKind.Update or SyncActionKind.Unchanged:
+                        EnsureUsage(space!);
+                        Count("Spaces already linked");
                         break;
 
                     case SyncActionKind.Ambiguous:
-                        Count("ambiguous");
-                        problems.Add($"{Label(action.Room!)}: several Spaces could belong to it ({string.Join(", ", action.Candidates.Select(c => $"{c.Number} [id {c.Id}]"))}). Delete the wrong ones or set DA_LinkedRoomUid, then sync again.");
+                        Count("rooms with several Spaces");
+                        problems.Add($"{Label(action.Room!)}: several Spaces lie in this room ({string.Join(", ", action.Candidates.Select(c => $"{c.Number} [id {c.Id}]"))}). They are all analysed separately; merge or delete Spaces if that is not intended.");
+                        foreach (var c in action.Candidates)
+                        {
+                            EnsureUsage(spaceById[c.Id]);
+                        }
+
                         break;
 
                     case SyncActionKind.Orphan:
-                        SpaceParameters.SetText(space!, ParameterSchema.Status, "Warning");
-                        Count("room gone (kept)");
-                        problems.Add($"Space {action.Space!.Number} {action.Space.Name} [id {action.Space.Id}]: its room is no longer in the link. Kept so its settings are not lost; delete it if it is not needed.");
+                        EnsureUsage(space!);
+                        if (!string.IsNullOrEmpty(action.Space!.LinkedRoomUid))
+                        {
+                            // The room is gone: forget it, the Space is still analysed on its own.
+                            SpaceParameters.SetText(space!, ParameterSchema.LinkedRoomUid, "");
+                        }
+
+                        Count("Spaces without a room (analysed on their own boundary)");
                         break;
                 }
             }
 
             doc.Regenerate();
-            foreach (var (space, room) in touched)
+            foreach (var (space, room) in created.Where(c => c.Space.Area <= 0))
             {
-                if (space.Area <= 0)
-                {
-                    problems.Add($"Space {Label(room.Info)} [id {space.Id.Value}] is not enclosed. Check that the link is room bounding and the room is closed by walls or room separation lines.");
-                }
+                problems.Add($"New Space {Label(room.Info)} [id {space.Id.Value}] is not enclosed. Check that the link is room bounding and the room is closed by walls or separation lines.");
             }
 
             t.Commit();
         }
 
-        var notPlaced = rooms.Count(r => !r.Placed);
-        var notEnclosed = rooms.Count(r => r.Placed && !r.Enclosed);
+        var report = new StringBuilder();
         report.AppendLine($"Linked model: {link.Name}");
-        report.AppendLine($"Rooms in link: {rooms.Count} ({usable.Count} placed and enclosed, {notPlaced} not placed, {notEnclosed} not enclosed)");
+        report.AppendLine($"Rooms in link: {rooms.Count} ({usable.Count} placed and enclosed)   Spaces before: {spaces.Count}");
         report.AppendLine();
         foreach (var kv in counts.OrderBy(kv => kv.Key))
         {
             report.AppendLine($"  {kv.Key}: {kv.Value}");
         }
+
+        report.AppendLine();
+        report.AppendLine("Existing Spaces were not renamed, renumbered, moved or resized. Only Quick Daylight parameters were written.");
 
         if (problems.Count > 0)
         {
@@ -154,23 +188,13 @@ public sealed class SyncSpacesCommand : IExternalCommand
             }
         }
 
-        if (notEnclosed > 0)
-        {
-            report.AppendLine();
-            report.AppendLine("Rooms not enclosed in the link are skipped:");
-            foreach (var r in rooms.Where(r => r.Placed && !r.Enclosed))
-            {
-                report.AppendLine($"  • {Label(r.Info)}");
-            }
-        }
-
         if (swallower.Warnings.Count > 0)
         {
             report.AppendLine();
             report.AppendLine($"Revit warnings suppressed: {swallower.Warnings.Count} (e.g. \"{swallower.Warnings[0]}\")");
         }
 
-        ReportWindow.Show(uiapp, "Quick Daylight – Create/Sync Spaces", problems.Count == 0 ? "Spaces are in sync with the linked rooms." : $"Spaces synced. {problems.Count} item(s) to check.", report.ToString());
+        ReportWindow.Show(uiapp, "Quick Daylight – Create/Sync Spaces", problems.Count == 0 ? "Spaces are linked to the rooms." : $"Spaces synced. {problems.Count} item(s) to check.", report.ToString());
         return Result.Succeeded;
     }
 
@@ -191,46 +215,7 @@ public sealed class SyncSpacesCommand : IExternalCommand
         space.get_Parameter(BuiltInParameter.ROOM_NUMBER)?.Set(room.Info.Number);
         SpaceParameters.SetText(space, ParameterSchema.LinkedRoomUid, room.Info.UniqueId);
         EnsureUsage(space);
-        SetHeight(space, level, room);
         return space;
-    }
-
-    private static void Update(Space space, LinkedRoom room, IReadOnlyList<string> changes, LinkedModel link, List<string> problems)
-    {
-        SpaceParameters.SetText(space, ParameterSchema.LinkedRoomUid, room.Info.UniqueId);
-        if (changes.Contains("name"))
-        {
-            space.get_Parameter(BuiltInParameter.ROOM_NAME)?.Set(room.Info.Name);
-        }
-
-        if (changes.Contains("number"))
-        {
-            space.get_Parameter(BuiltInParameter.ROOM_NUMBER)?.Set(room.Info.Number);
-        }
-
-        if (changes.Contains("level"))
-        {
-            problems.Add($"{Label(room.Info)}: the room is now on another level. Delete Space [id {space.Id.Value}] and sync again (copy its settings first).");
-        }
-        else if (changes.Contains("location") && space.Location is LocationPoint lp)
-        {
-            var target = link.Transform.OfPoint(((LocationPoint)room.Room.Location).Point);
-            ElementTransformUtils.MoveElement(space.Document, space.Id, new XYZ(target.X - lp.Point.X, target.Y - lp.Point.Y, 0));
-        }
-
-        if (space.Level is { } level)
-        {
-            SetHeight(space, level, room);
-        }
-
-        EnsureUsage(space);
-    }
-
-    private static void SetHeight(Space space, Level level, LinkedRoom room)
-    {
-        space.UpperLimit = level;
-        space.BaseOffset = room.Room.BaseOffset;
-        space.LimitOffset = room.Room.BaseOffset + room.Room.UnboundedHeight;
     }
 
     /// <summary>Default usage Bolig, set only when empty.</summary>

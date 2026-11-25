@@ -45,7 +45,8 @@ internal sealed class LinkedModel
     /// Picks the linked model with rooms: the only one, the one used last in this session, or asks the user.
     /// Returns null (after telling the user) if there is none or the user cancels.
     /// </summary>
-    public static LinkedModel? Select(UIApplication uiapp, Document doc, bool askAgain = false)
+    /// <param name="requireRooms">Only links with rooms (Create/Sync Spaces). Otherwise any loaded link, rooms first.</param>
+    public static LinkedModel? Select(UIApplication uiapp, Document doc, bool requireRooms = true, bool askAgain = false)
     {
         var links = new FilteredElementCollector(doc)
             .OfClass(typeof(RevitLinkInstance))
@@ -53,12 +54,15 @@ internal sealed class LinkedModel
             .Select(l => (Link: l, Doc: l.GetLinkDocument()))
             .Where(x => x.Doc is not null)
             .Select(x => (x.Link, Doc: x.Doc!, Rooms: new FilteredElementCollector(x.Doc).OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType().GetElementCount()))
-            .Where(x => x.Rooms > 0)
+            .Where(x => !requireRooms || x.Rooms > 0)
+            .OrderByDescending(x => x.Rooms)
             .ToList();
 
         if (links.Count == 0)
         {
-            TaskDialog.Show("Quick Daylight", "No loaded linked model with rooms was found. Link the ARK model (shared coordinates) and make sure it is loaded.");
+            TaskDialog.Show("Quick Daylight", requireRooms
+                ? "No loaded linked model with rooms was found. Link the ARK model (shared coordinates) and make sure it is loaded."
+                : "No loaded linked model was found. Link the ARK model (shared coordinates) and make sure it is loaded.");
             return null;
         }
 
@@ -73,7 +77,7 @@ internal sealed class LinkedModel
             return new LinkedModel(remembered.Link, remembered.Doc);
         }
 
-        var index = PickWindow.Pick(uiapp, "Linked model", "Which linked model holds the rooms?", links.Select(l => $"{l.Link.Name}  ({l.Rooms} rooms)").ToList());
+        var index = PickWindow.Pick(uiapp, "Linked model", requireRooms ? "Which linked model holds the rooms?" : "Which linked model holds the building (walls, slabs, windows)?", links.Select(l => $"{l.Link.Name}  ({l.Rooms} rooms)").ToList());
         if (index < 0)
         {
             return null;
@@ -81,6 +85,17 @@ internal sealed class LinkedModel
 
         RememberedLink[key] = links[index].Link.UniqueId;
         return new LinkedModel(links[index].Link, links[index].Doc);
+    }
+
+    /// <summary>
+    /// True north of the linked model in host coordinates: the link's own true north (counter-clockwise from its
+    /// project north) plus the rotation of the link instance. Degrees, counter-clockwise from host +Y.
+    /// </summary>
+    public double NorthAngleDegrees()
+    {
+        var linkNorth = Extractor.NorthAngle(Document);
+        var rotation = Math.Atan2(Transform.BasisX.Y, Transform.BasisX.X) * 180 / Math.PI;
+        return Extractor.Normalize(linkNorth + rotation);
     }
 
     /// <summary>The "Room Bounding" setting of the link type.</summary>

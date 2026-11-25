@@ -2,9 +2,23 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-25: Spaces are the analysis zones; the ARK rooms are optional
+
+After the first test on the Vejlsøvej VENT model (160 Spaces placed by Revit, 116 ARK rooms). **This replaces the room-based parts of the 2c/2d entry below.**
+
+- **Every MEP Space is an analysis zone**, whether or not it has a room in the linked model. The floor outline is the **Space's own finish boundary** (outer loop), the floor level is its level + base offset. The tool should not depend on how the ARK model's rooms are made (user's decision).
+- **Windows are assigned to Spaces** by probing 0.5 and 1.0 m on both sides of the glass plane (`ZoneLocator`, Core, unit tested). A Space extends from its floor to the next level above (at least its own height; top storey at least 4 m). Exterior = a Space on one side and nothing on the other. A side inside a room of the linked model without a Space counts as "inside", so a window into an unzoned room is interior glazing, not a window. Interior glazing is reported as one count line.
+- **Merge suggestions** use the Spaces' boundary segments: space separation lines in the host, or room separation lines in the link.
+- **Sync never changes existing Spaces** (they may belong to the ventilation engineer): no renaming, renumbering, moving, height changes or deletion. It only writes Quick Daylight parameters: `DA_LinkedRoomUid` when a Space without one lies in a room (same level, location inside the room outline; area no longer needs to match when the outline is known), and `DA_Usage = Bolig` when empty.
+- **Creating Spaces is optional:** Sync asks "Create N Spaces for rooms without one?" (default Yes in a project without Spaces, No otherwise). New Spaces get the room's name and number and Revit's default height.
+- Spaces whose room is gone, or that never had one, are analysed on their own boundary; a stale `DA_LinkedRoomUid` is cleared. Several Spaces in one room are listed (each is analysed separately).
+- **Room heights** are no longer checked (the ARK rooms had Revit's default 2.00 m; heights do not enter the analysis).
+- **True north comes from the linked ARK model**: its own true north plus the rotation of the link instance. The host's own true north is shown only if it differs. (The VENT host reported 0.0°.)
+- Model check and Diagnostics accept any loaded link (rooms not required); links with rooms are offered first. Building geometry still comes from that one link.
+
 ## 2026-11-24: Phase 2c/2d – Spaces, extraction, Model check
 
-Built and tested together (one Revit test round).
+Built and tested together (one Revit test round). *Partly superseded on 2026-11-25 (see above).*
 
 **Create/Sync Spaces (2c)**
 - One MEP Space per **placed and enclosed** room in the linked model. Rooms not placed / not enclosed are listed and skipped.

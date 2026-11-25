@@ -26,11 +26,11 @@ internal static class ExtractionCommand
 
         if (!SpaceParameters.IsSetUp(doc))
         {
-            TaskDialog.Show("Quick Daylight", "Run Setup and Create/Sync Spaces first.");
+            TaskDialog.Show("Quick Daylight", "Run Setup first.");
             return null;
         }
 
-        var link = LinkedModel.Select(uiapp, doc);
+        var link = LinkedModel.Select(uiapp, doc, requireRooms: false);
         return link is null ? null : (doc, link);
     }
 
@@ -97,7 +97,7 @@ public sealed class ModelCheckCommand : IExternalCommand
         var result = new List<(MergeSuggestion, List<ExtractedSpace>)>();
         foreach (var s in extraction.Report.MergeSuggestions)
         {
-            var spaces = extraction.Spaces.Where(x => x.Room is not null && s.RoomUids.Contains(x.Room.Info.UniqueId)).ToList();
+            var spaces = extraction.Spaces.Where(x => s.RoomUids.Contains(x.Space.UniqueId)).ToList();
             if (spaces.Count > 1 && spaces.Any(x => x.MergeGroup != s.GroupName))
             {
                 result.Add((s, spaces));

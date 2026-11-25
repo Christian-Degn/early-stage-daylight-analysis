@@ -19,6 +19,8 @@ public enum IssueCode
     RoomWithoutSpace,
     SpaceWithoutRoom,
     SpaceNotEnclosed,
+    SpaceNotPlaced,
+    InteriorGlazing,
     NoWindows,
     WindowWithoutRoom,
     WindowWithoutGlass,
@@ -67,8 +69,6 @@ public sealed class ModelCheckReport
 
     public double NorthAngleDegrees { get; set; }
 
-    public int RoomCount { get; set; }
-
     public int SpaceCount { get; set; }
 
     /// <summary>Spaces that would be analysed (enclosed, with exterior glazing, not excluded by the user).</summary>
@@ -93,9 +93,9 @@ public sealed class ModelCheckReport
     public string ToText(int maxPerCode = 25)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Linked model: {LinkName}");
-        sb.AppendLine($"Rooms: {RoomCount}   Spaces: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");
-        sb.AppendLine($"True north: {NorthAngleDegrees:0.0}° from project north (counter-clockwise)");
+        sb.AppendLine($"Linked model (geometry): {LinkName}");
+        sb.AppendLine($"Spaces: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");
+        sb.AppendLine($"True north (from the linked model): {NorthText(NorthAngleDegrees)}");
         sb.AppendLine($"Analysis model: {Triangles.Total:N0} triangles, extracted in {ExtractionSeconds:0.0} s");
         sb.AppendLine();
 
@@ -142,6 +142,14 @@ public sealed class ModelCheckReport
         return sb.ToString().TrimEnd();
     }
 
+    /// <summary>"12.0° west of project north (counter-clockwise)" etc.</summary>
+    public static string NorthText(double degrees) =>
+        Math.Abs(degrees) < 0.05
+            ? "same as project north (0.0°)"
+            : degrees > 0
+                ? $"{degrees:0.0}° west of project north (counter-clockwise)"
+                : $"{-degrees:0.0}° east of project north (clockwise)";
+
     private static string Symbol(IssueSeverity s) => s switch
     {
         IssueSeverity.Error => "✗",
@@ -157,9 +165,11 @@ public sealed class ModelCheckReport
         IssueCode.RoomNotEnclosed => "Rooms not enclosed",
         IssueCode.RoomWithoutSpace => "Rooms without a Space (run Create/Sync Spaces)",
         IssueCode.SpaceWithoutRoom => "Spaces whose room is gone from the link",
-        IssueCode.SpaceNotEnclosed => "Spaces not enclosed",
+        IssueCode.SpaceNotEnclosed => "Spaces not enclosed (not analysed)",
+        IssueCode.SpaceNotPlaced => "Spaces not placed",
+        IssueCode.InteriorGlazing => "Interior glazing",
         IssueCode.NoWindows => "Excluded – no windows",
-        IssueCode.WindowWithoutRoom => "Windows not facing any room",
+        IssueCode.WindowWithoutRoom => "Windows with no Space on either side",
         IssueCode.WindowWithoutGlass => "Windows without glass material (frame factor 0.8 used)",
         IssueCode.WindowNotRectangular => "Windows with non-rectangular glass (simplified to a rectangle)",
         IssueCode.GenericModelLooksLikeWindow => "Generic models that look like windows (not used as windows)",

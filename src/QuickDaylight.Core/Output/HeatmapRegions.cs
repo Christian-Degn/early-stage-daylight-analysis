@@ -27,10 +27,16 @@ public sealed record BandRegion(HeatmapBand Band, List<List<Point2>> Loops)
 /// </summary>
 public static class HeatmapRegions
 {
-    public static List<BandRegion> Build(SpaceResult space) =>
-        Build(space.Points.Select(p => (p.Column, p.Row, p.Da)), space.GridOriginX, space.GridOriginY, space.GridSpacing);
+    /// <summary>
+    /// Default inset (metres). Revit rejects loops that touch, even at a single corner (two cells of a band meeting
+    /// diagonally, or a hole touching the outer edge). Pulling every loop 1 mm into its region keeps them apart.
+    /// </summary>
+    public const double DefaultInset = 0.001;
 
-    public static List<BandRegion> Build(IEnumerable<(int Column, int Row, double Da)> cells, double originX, double originY, double spacing)
+    public static List<BandRegion> Build(SpaceResult space, double inset = DefaultInset) =>
+        Build(space.Points.Select(p => (p.Column, p.Row, p.Da)), space.GridOriginX, space.GridOriginY, space.GridSpacing, inset);
+
+    public static List<BandRegion> Build(IEnumerable<(int Column, int Row, double Da)> cells, double originX, double originY, double spacing, double inset = 0)
     {
         return cells
             .GroupBy(c => HeatmapBands.ForDaylightAutonomy(c.Da).Index)
@@ -38,7 +44,7 @@ public static class HeatmapRegions
             .Select(g => new BandRegion(
                 HeatmapBands.All[g.Key],
                 Trace(g.Select(c => (c.Column, c.Row)).ToHashSet())
-                    .Select(loop => loop.Select(v => new Point2(originX + (v.X * spacing), originY + (v.Y * spacing))).ToList())
+                    .Select(loop => Inset(loop, inset / spacing).Select(v => new Point2(originX + (v.X * spacing), originY + (v.Y * spacing))).ToList())
                     .ToList()))
             .ToList();
     }
@@ -109,6 +115,29 @@ public static class HeatmapRegions
 
         return loops;
     }
+
+    /// <summary>
+    /// Moves every vertex of a rectilinear loop by <paramref name="d"/> towards the region (the region is always on the
+    /// left of the edge direction: outer loops counter-clockwise, holes clockwise). All corners are 90°, so moving
+    /// along the sum of the two edges' left normals offsets both edges exactly.
+    /// </summary>
+    public static List<(double X, double Y)> Inset(List<(int X, int Y)> loop, double d)
+    {
+        var result = new List<(double X, double Y)>(loop.Count);
+        for (var i = 0; i < loop.Count; i++)
+        {
+            var prev = loop[(i - 1 + loop.Count) % loop.Count];
+            var v = loop[i];
+            var next = loop[(i + 1) % loop.Count];
+            var (n1x, n1y) = LeftNormal(v.X - prev.X, v.Y - prev.Y);
+            var (n2x, n2y) = LeftNormal(next.X - v.X, next.Y - v.Y);
+            result.Add((v.X + (d * (n1x + n2x)), v.Y + (d * (n1y + n2y))));
+        }
+
+        return result;
+    }
+
+    private static (double X, double Y) LeftNormal(int dx, int dy) => (-Math.Sign(dy), Math.Sign(dx));
 
     /// <summary>0 = left turn, 1 = straight, 2 = right turn (3 = back, never happens on a boundary).</summary>
     private static int TurnRank((int X, int Y) incoming, (int X, int Y) outgoing)

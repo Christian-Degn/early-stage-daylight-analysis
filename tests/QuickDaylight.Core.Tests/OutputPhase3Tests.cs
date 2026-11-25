@@ -74,6 +74,37 @@ public class HeatmapRegionTests
     }
 
     [Fact]
+    public void Inset_separates_loops_that_touch_at_a_corner()
+    {
+        // Same band at (0,0) and (1,1): without inset both loops contain vertex (1,1).
+        var region = Assert.Single(HeatmapRegions.Build([(0, 0, 0.9), (1, 1, 0.9)], 0, 0, 0.5, 0.001));
+        Assert.Equal(2, region.Loops.Count);
+        var a = region.Loops[0].ToHashSet();
+        Assert.DoesNotContain(region.Loops[1], p => a.Contains(p));
+        Assert.All(region.Loops, l => Assert.Equal(0.25 - (4 * 0.5 * 0.001) + (4 * 0.001 * 0.001), BandRegion.SignedArea(l), 9));
+    }
+
+    [Fact]
+    public void Inset_pulls_outer_loop_in_and_pushes_hole_out()
+    {
+        var cells = new List<(int, int, double)>();
+        for (var c = 0; c < 3; c++)
+        {
+            for (var r = 0; r < 3; r++)
+            {
+                if ((c, r) != (1, 1))
+                {
+                    cells.Add((c, r, 0.9));
+                }
+            }
+        }
+
+        var region = Assert.Single(HeatmapRegions.Build(cells, 0, 0, 1, 0.01));
+        Assert.Contains(region.Loops, l => Math.Abs(BandRegion.SignedArea(l) - (2.98 * 2.98)) < 1e-9);
+        Assert.Contains(region.Loops, l => Math.Abs(BandRegion.SignedArea(l) + (1.02 * 1.02)) < 1e-9);
+    }
+
+    [Fact]
     public void Area_is_preserved_for_a_random_grid()
     {
         var rnd = new Random(1);
@@ -121,4 +152,74 @@ public class XlsxWriterTests
         Assert.Contains("<v>95</v>", xml);
         Assert.Contains("&lt;tom&gt;", xml);
     }
+}
+
+/// <summary>
+/// Checks heatmap loops from a real results.json (set QD_RESULTS to its path; skipped otherwise): within each
+/// region no two loops may touch or cross, and no edge may be shorter than Revit's 1/256 ft tolerance.
+/// </summary>
+public class HeatmapRealDataTests
+{
+    [Fact]
+    public void Regions_from_real_results_are_valid_for_revit()
+    {
+        var path = Environment.GetEnvironmentVariable("QD_RESULTS");
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            return;
+        }
+
+        var run = Core.Jobs.RunResult.Load(path);
+        var regions = 0;
+        foreach (var space in run.Spaces)
+        {
+            foreach (var region in HeatmapRegions.Build(space))
+            {
+                regions++;
+                var segments = region.Loops.SelectMany((l, li) => l.Select((p, i) => (Loop: li, A: p, B: l[(i + 1) % l.Count]))).ToList();
+                Assert.All(segments, s => Assert.True(Math.Abs(s.A.X - s.B.X) + Math.Abs(s.A.Y - s.B.Y) > 0.3048 / 256, $"{space.Name}: short edge"));
+                for (var i = 0; i < segments.Count; i++)
+                {
+                    for (var j = i + 1; j < segments.Count; j++)
+                    {
+                        if (segments[i].Loop != segments[j].Loop)
+                        {
+                            Assert.False(Touch(segments[i].A, segments[i].B, segments[j].A, segments[j].B), $"{space.Name} {region.Band.TypeName}: loops touch");
+                        }
+                    }
+                }
+            }
+        }
+
+        Assert.True(regions > 0);
+    }
+
+    [Fact]
+    public void Real_results_without_inset_have_touching_loops()
+    {
+        // Documents the bug the inset fixes (first Revit test of the heatmap).
+        var path = Environment.GetEnvironmentVariable("QD_RESULTS");
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            return;
+        }
+
+        var run = Core.Jobs.RunResult.Load(path);
+        var touching = 0;
+        foreach (var space in run.Spaces)
+        {
+            foreach (var region in HeatmapRegions.Build(space, inset: 0))
+            {
+                var points = region.Loops.SelectMany((l, li) => l.Select(p => (li, p))).ToList();
+                touching += points.GroupBy(x => x.p).Count(g => g.Select(x => x.li).Distinct().Count() > 1);
+            }
+        }
+
+        Assert.True(touching > 0, "expected corner-touching loops without inset");
+    }
+
+    // Axis-aligned segments: touch if their bounding boxes overlap (inclusive).
+    private static bool Touch(Core.Geometry.Point2 a, Core.Geometry.Point2 b, Core.Geometry.Point2 c, Core.Geometry.Point2 d) =>
+        Math.Max(Math.Min(a.X, b.X), Math.Min(c.X, d.X)) <= Math.Min(Math.Max(a.X, b.X), Math.Max(c.X, d.X)) + 1e-9
+        && Math.Max(Math.Min(a.Y, b.Y), Math.Min(c.Y, d.Y)) <= Math.Min(Math.Max(a.Y, b.Y), Math.Max(c.Y, d.Y)) + 1e-9;
 }

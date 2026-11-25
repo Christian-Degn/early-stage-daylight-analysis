@@ -51,12 +51,23 @@ internal static class HeatmapPlacer
 
             var plane = new ViewPlane(view);
             var count = 0;
+            var failed = new List<string>();
             double maxX = double.MinValue, maxY = double.MinValue;
             foreach (var (result, _) in onLevel)
             {
                 foreach (var region in HeatmapRegions.Build(result))
                 {
-                    var filled = plane.CreateRegion(doc, types[region.Band.TypeName], region.Loops);
+                    FilledRegion filled;
+                    try
+                    {
+                        filled = plane.CreateRegion(doc, types[region.Band.TypeName], region.Loops);
+                    }
+                    catch (Autodesk.Revit.Exceptions.ArgumentException)
+                    {
+                        failed.Add($"{result.Name} {region.Band.TypeName}");
+                        continue;
+                    }
+
                     ElementMarker.Mark(filled, ElementMarker.Heatmap, result.Id);
                     count++;
                     foreach (var p in region.Loops.SelectMany(l => l))
@@ -74,6 +85,10 @@ internal static class HeatmapPlacer
 
             created += count;
             log.AppendLine($"Heatmap in \"{view.Name}\": {count} filled regions for {onLevel.Count} Spaces.");
+            if (failed.Count > 0)
+            {
+                log.AppendLine($"⚠ {failed.Count} region(s) could not be drawn: {string.Join(", ", failed.Take(10))}{(failed.Count > 10 ? " …" : "")}");
+            }
         }
 
         return created;

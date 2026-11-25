@@ -76,7 +76,11 @@ internal static class ReportWindow
 {
     /// <param name="actions">Extra buttons (label, action). The action runs after the window closes.</param>
     /// <returns>Index of the action chosen, or -1 for Close.</returns>
-    public static int Show(UIApplication uiapp, string title, string heading, string text, params string[] actions)
+    public static int Show(UIApplication uiapp, string title, string heading, string text, params string[] actions) =>
+        Show(uiapp, title, heading, text, null, actions);
+
+    /// <param name="textFile">If given, an "Open as text" button opens this file (e.g. the run's report.txt).</param>
+    public static int Show(UIApplication uiapp, string title, string heading, string text, string? textFile, params string[] actions)
     {
         var w = WindowHelper.Create(uiapp, title, 820, 640);
         var chosen = -1;
@@ -108,7 +112,42 @@ internal static class ReportWindow
         }
 
         var copy = WindowHelper.Button("Copy");
-        copy.Click += (_, _) => Clipboard.SetText(text);
+        copy.Click += (_, _) =>
+        {
+            // The clipboard can be held by another program for a moment; retry, then say so instead of failing silently.
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    Clipboard.SetDataObject(heading + Environment.NewLine + Environment.NewLine + text, true);
+                    copy.Content = "Copied ✓";
+                    return;
+                }
+                catch (System.Runtime.InteropServices.ExternalException)
+                {
+                    System.Threading.Thread.Sleep(100);
+                }
+            }
+
+            MessageBox.Show(w, "The clipboard is busy (another program is using it). Use \"Open as text\" or select the text and press Ctrl+C.", "Early Stage Daylight");
+        };
+        if (textFile is not null)
+        {
+            var open = WindowHelper.Button("Open as text");
+            open.Click += (_, _) =>
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(textFile) { UseShellExecute = true });
+                }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    MessageBox.Show(w, $"Could not open {textFile}: {ex.Message}", "Early Stage Daylight");
+                }
+            };
+            buttons.Children.Add(open);
+        }
+
         var close = WindowHelper.Button("Close");
         close.IsCancel = true;
         close.Click += (_, _) => w.Close();

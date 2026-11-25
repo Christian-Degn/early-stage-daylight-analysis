@@ -337,12 +337,21 @@ internal sealed class ResultWriter : IExternalEventHandler
             }
 
             var counts = run.Spaces.GroupBy(s => s.Category).ToDictionary(g => g.Key, g => g.Count());
-            ReportWindow.Show(
-                app,
-                "Early Stage Daylight – Results",
-                $"{run.Spaces.Count} Spaces analysed: {counts.GetValueOrDefault(DaylightCategory.Passed)} Passed, " +
-                $"{counts.GetValueOrDefault(DaylightCategory.Uncertain)} Uncertain, {counts.GetValueOrDefault(DaylightCategory.Underperforming)} Underperforming.",
-                report);
+            var heading = $"{run.Spaces.Count} Spaces analysed: {counts.GetValueOrDefault(DaylightCategory.Passed)} Passed, " +
+                          $"{counts.GetValueOrDefault(DaylightCategory.Uncertain)} Uncertain, {counts.GetValueOrDefault(DaylightCategory.Underperforming)} Underperforming.";
+
+            // Keep the report with the run, so it can be read later without copying from the window.
+            var reportFile = Path.Combine(_runFolder, "report.txt");
+            try
+            {
+                File.WriteAllText(reportFile, heading + Environment.NewLine + Environment.NewLine + report, new UTF8Encoding(true));
+            }
+            catch (IOException)
+            {
+                reportFile = null;
+            }
+
+            ReportWindow.Show(app, "Early Stage Daylight – Results", heading, report, reportFile);
         }
         finally
         {

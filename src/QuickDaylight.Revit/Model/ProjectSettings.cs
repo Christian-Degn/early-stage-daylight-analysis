@@ -22,6 +22,9 @@ internal sealed record ProjectSettings
     /// <summary>Create/update copies of the plan views coloured by DA_Category.</summary>
     public bool CategoryViews { get; init; }
 
+    /// <summary>Run folder of the latest run written to this project (holds results.json and report.txt).</summary>
+    public string? LastRunFolder { get; init; }
+
     /// <summary>Each Space's result before the latest run that wrote it (for "change since last run").</summary>
     public Dictionary<string, PreviousResult> Previous { get; init; } = [];
 

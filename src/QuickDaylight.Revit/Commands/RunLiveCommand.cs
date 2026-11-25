@@ -403,6 +403,7 @@ internal sealed class ResultWriter : IExternalEventHandler
                 PlaceHeatmap = _choices.PlaceHeatmap,
                 CategoryViews = _choices.CategoryViews,
                 Previous = previous,
+                LastRunFolder = _runFolder,
             };
             settings.Save(_doc);
 

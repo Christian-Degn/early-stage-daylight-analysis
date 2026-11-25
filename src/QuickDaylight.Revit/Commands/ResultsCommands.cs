@@ -71,11 +71,11 @@ public sealed class ResultsOverviewCommand : IExternalCommand
             .OrderBy(r => r.Level).ThenBy(r => r.Number, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        Show(uiapp, uidoc!, rows);
+        Show(uiapp, uidoc!, rows, ProjectSettings.Load(doc).LastRunFolder);
         return Result.Succeeded;
     }
 
-    private static void Show(UIApplication uiapp, UIDocument uidoc, List<OverviewRow> rows)
+    private static void Show(UIApplication uiapp, UIDocument uidoc, List<OverviewRow> rows, string? lastRunFolder)
     {
         var w = WindowHelper.Create(uiapp, "Early Stage Daylight – Results overview", 1000, 680);
         var view = CollectionViewSource.GetDefaultView(rows);
@@ -136,6 +136,22 @@ public sealed class ResultsOverviewCommand : IExternalCommand
         top.Children.Add(new TextBlock { Text = "Show: ", VerticalAlignment = VerticalAlignment.Center });
         top.Children.Add(filter);
         top.Children.Add(totals);
+
+        // The result window of the latest run can be opened again here (with Copy and Open as text).
+        var reportFile = lastRunFolder is null ? null : Path.Combine(lastRunFolder, "report.txt");
+        var lastReport = WindowHelper.Button("Last run report");
+        lastReport.Margin = new Thickness(24, 0, 0, 0);
+        lastReport.IsEnabled = reportFile is not null && File.Exists(reportFile);
+        lastReport.ToolTip = lastReport.IsEnabled ? reportFile : "No saved report yet (reports are saved from this version on).";
+        lastReport.Click += (_, _) =>
+        {
+            var text = File.ReadAllText(reportFile!);
+            var split = text.IndexOf(Environment.NewLine + Environment.NewLine, StringComparison.Ordinal);
+            var heading = split > 0 ? text[..split] : "Last run";
+            var body = split > 0 ? text[(split + (2 * Environment.NewLine.Length))..] : text;
+            ReportWindow.Show(uiapp, "Early Stage Daylight – Last run report", heading, body, reportFile);
+        };
+        top.Children.Add(lastReport);
 
         var hint = new TextBlock { Text = "Double-click a row to select and zoom to the Space. " + QuickDaylight.Core.Disclaimer.Text, Foreground = System.Windows.Media.Brushes.Gray, Margin = new Thickness(0, 8, 0, 0) };
         var root = new DockPanel { Margin = new Thickness(12) };

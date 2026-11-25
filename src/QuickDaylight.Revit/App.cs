@@ -32,7 +32,8 @@ public sealed class App : IExternalApplication
 
         var results = application.CreateRibbonPanel(TabName, "Results");
         Add<ResultsOverviewCommand>(results, "Results", "Results\noverview", "List of Spaces with sDA, category and status.", "R", Icons.Orange);
-        Add<ExportCommand>(results, "Export", "Export", "Export results to Excel.", "XL", Icons.Orange);
+        Add<HeatmapToggleCommand>(results, "Heatmap", "Heatmap\non/off", "Show or hide the point-DA heatmap in the active plan view (drawn from the results stored in the model).", "H", Icons.Orange);
+        Add<ExportCommand>(results, "Export", "Export\nreport", "Export a study report: plans with heatmap, results table (HTML for PDF) and Excel.", "R", Icons.Orange);
 
         var tools = application.CreateRibbonPanel(TabName, "Tools");
         Add<SettingsCommand>(tools, "Settings", "Settings", "Weather file, presets, categories and engine.", "⚙", Icons.Grey);

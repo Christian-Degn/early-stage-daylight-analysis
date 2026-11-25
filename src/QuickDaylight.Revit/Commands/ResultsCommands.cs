@@ -165,8 +165,52 @@ public sealed class ResultsOverviewCommand : IExternalCommand
     }
 }
 
-/// <summary>Excel export: one row per Space (brief section 8.3).</summary>
-[Transaction(TransactionMode.ReadOnly)]
+/// <summary>Shows or hides the AVF heatmap in the active plan view, from the results stored in the model.</summary>
+[Transaction(TransactionMode.Manual)]
+public sealed class HeatmapToggleCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+    {
+        var uidoc = commandData.Application.ActiveUIDocument;
+        var doc = uidoc?.Document;
+        if (doc?.ActiveView is not ViewPlan { GenLevel: not null } view)
+        {
+            TaskDialog.Show("Early Stage Daylight", "Open a floor plan view first.");
+            return Result.Cancelled;
+        }
+
+        if (AvfHeatmap.IsShown(view))
+        {
+            using var hide = new Transaction(doc, "Early Stage Daylight: hide heatmap");
+            hide.Start();
+            AvfHeatmap.Hide(doc, view);
+            hide.Commit();
+            return Result.Succeeded;
+        }
+
+        using (var t = new Transaction(doc, "Early Stage Daylight: show heatmap"))
+        {
+            t.Start();
+            AvfHeatmap.PrepareViews(doc, [view]);
+            t.Commit();
+        }
+
+        var shown = AvfHeatmap.Show(doc, view);
+        if (shown == 0)
+        {
+            TaskDialog.Show("Early Stage Daylight", $"No stored results on {view.GenLevel.Name}. Run the analysis first (results are stored from this version on).");
+        }
+
+        return Result.Succeeded;
+    }
+}
+
+/// <summary>
+/// Study report (brief section 8.3): a folder with report.html (plans with the heatmap, results table, disclaimer;
+/// print to PDF from the browser), the plan images and the Excel file. Meant to be made when a study is finished,
+/// because the heatmap display is not saved in the model.
+/// </summary>
+[Transaction(TransactionMode.Manual)]
 public sealed class ExportCommand : IExternalCommand
 {
     private static readonly string[] Header =
@@ -183,63 +227,160 @@ public sealed class ExportCommand : IExternalCommand
             return Result.Cancelled;
         }
 
-        // The extraction gives the analysis outline area and the exterior glass area per Space.
+        var name = string.Concat((doc.Title.Length > 0 ? doc.Title : "project").Split(Path.GetInvalidFileNameChars()));
+        var picker = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Folder for the daylight report",
+            InitialDirectory = doc.PathName.Length > 0 ? Path.GetDirectoryName(doc.PathName) : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (picker.ShowDialog() != true)
+        {
+            return Result.Cancelled;
+        }
+
+        var folder = Path.Combine(picker.FolderName, $"{name}_dagslys_{DateTime.Now:yyyy-MM-dd_HHmm}");
+        Directory.CreateDirectory(folder);
+
+        // Areas and glass areas come from the extraction; results from the Space parameters.
         var extraction = Extractor.Run(doc, link);
+        var settings = ProjectSettings.Load(doc);
         var rows = extraction.Spaces
             .Where(s => s.Space.Location is not null)
             .OrderBy(s => s.Space.Level?.ProjectElevation ?? 0).ThenBy(s => SpaceParameters.Number(s.Space), StringComparer.OrdinalIgnoreCase)
             .Select(s =>
             {
                 var r = PreviousResult.Read(s.Space);
-                var area = Math.Round(s.FloorArea, 2);
-                return (IReadOnlyList<object?>)
-                [
+                var area = s.FloorArea > 0 ? Math.Round(s.FloorArea, 2) : (double?)null;
+                return new ReportRow(
                     s.Space.Level?.Name ?? "",
                     SpaceParameters.Number(s.Space),
                     SpaceParameters.Name(s.Space),
                     SpaceParameters.GetUsage(s.Space).ToString(),
-                    area > 0 ? area : null,
+                    area,
                     s.GlassArea > 0 ? Math.Round(s.GlassArea, 2) : null,
-                    area > 0 && s.GlassArea > 0 ? Math.Round(100 * s.GlassArea / area, 1) : null,
                     r.Sda,
                     r.Category ?? "",
                     SpaceParameters.GetText(s.Space, ParameterSchema.Status) ?? "",
                     SpaceParameters.GetText(s.Space, ParameterSchema.Preset) ?? "",
-                    SpaceParameters.GetText(s.Space, ParameterSchema.Engine) ?? "",
-                    SpaceParameters.GetText(s.Space, ParameterSchema.LastRun) ?? "",
-                ];
+                    SpaceParameters.GetText(s.Space, ParameterSchema.LastRun) ?? "");
             })
             .ToList();
 
-        var name = string.Concat((doc.Title.Length > 0 ? doc.Title : "project").Split(Path.GetInvalidFileNameChars()));
-        var dialog = new Microsoft.Win32.SaveFileDialog
+        // Plan images with the heatmap: the chosen plan views (and their category views, if any).
+        var log = new System.Text.StringBuilder();
+        var views = settings.PlanViews.Select(id => doc.GetElement(id)).OfType<ViewPlan>().Where(v => v.GenLevel is not null).ToList();
+        var categoryViews = views
+            .Select(v => new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().FirstOrDefault(c => c.Name == v.Name + CategoryViews.Suffix))
+            .Where(v => v is not null).Select(v => v!).ToList();
+        var images = new List<ReportImage>();
+        if (views.Count == 0)
         {
-            Title = "Export daylight results",
-            Filter = "Excel workbook (*.xlsx)|*.xlsx",
-            FileName = $"{name}_dagslys_{DateTime.Now:yyyy-MM-dd}.xlsx",
-            InitialDirectory = doc.PathName.Length > 0 ? Path.GetDirectoryName(doc.PathName) : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-        };
-        if (dialog.ShowDialog() != true)
-        {
-            return Result.Cancelled;
+            log.AppendLine("No plan views chosen yet (choose them in Run), so the report has no plans.");
         }
+        else
+        {
+            using (var t = new Transaction(doc, "Early Stage Daylight: report views"))
+            {
+                t.Start();
+                AvfHeatmap.PrepareViews(doc, views);
+                t.Commit();
+            }
+
+            var i = 1;
+            foreach (var view in views)
+            {
+                AvfHeatmap.Show(doc, view);
+                if (ExportImage(doc, view, folder, $"plan_{i:00}") is { } file)
+                {
+                    images.Add(new ReportImage($"{view.GenLevel.Name} – {view.Name}", file));
+                }
+                else
+                {
+                    log.AppendLine($"⚠ Could not export \"{view.Name}\" as an image.");
+                }
+
+                i++;
+            }
+
+            foreach (var view in categoryViews)
+            {
+                if (ExportImage(doc, view, folder, $"plan_{i:00}") is { } file)
+                {
+                    images.Add(new ReportImage($"{view.GenLevel.Name} – {view.Name}", file));
+                }
+
+                i++;
+            }
+        }
+
+        var runInfo = rows.Select(r => r.Preset).Where(p => p.Length > 0).Distinct().ToList() is { Count: > 0 } presets
+            ? $"Preset {string.Join(" / ", presets)} · weather file DRY_2001-2010.epw (unless changed) · Radiance (CPU)"
+            : "No results yet";
+        var html = HtmlReport.Build(new ReportData(doc.Title, link.Name, DateTimeOffset.Now, runInfo, extraction.Report.NorthAngleDegrees, images, rows));
+        var htmlFile = Path.Combine(folder, "report.html");
+        File.WriteAllText(htmlFile, html, new System.Text.UTF8Encoding(true));
 
         try
         {
-            XlsxWriter.Write(dialog.FileName, "Dagslys", Header, rows.Append([QuickDaylight.Core.Disclaimer.Text]), [10, 10, 28, 12, 10, 14, 15, 9, 16, 10, 9, 8, 22]);
+            XlsxWriter.Write(
+                Path.Combine(folder, $"{name}_dagslys.xlsx"),
+                "Dagslys",
+                Header,
+                rows.Select(r => (IReadOnlyList<object?>)[r.Level, r.Number, r.Name, r.Usage, r.Area, r.GlassArea, r.GlassRatio is { } g ? Math.Round(g, 1) : null, r.Sda, r.Category, r.Status, r.Preset, "", r.LastRun])
+                    .Append([QuickDaylight.Core.Disclaimer.Text]),
+                [10, 10, 28, 12, 10, 14, 15, 9, 16, 10, 9, 8, 22]);
         }
         catch (IOException ex)
         {
-            TaskDialog.Show("Early Stage Daylight", $"Could not write the file (is it open in Excel?):\n{ex.Message}");
-            return Result.Failed;
+            log.AppendLine($"⚠ Excel file not written: {ex.Message}");
         }
 
-        var answer = TaskDialog.Show("Early Stage Daylight", $"Exported {rows.Count} Spaces to\n{dialog.FileName}\n\nOpen it now?", TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No);
-        if (answer == TaskDialogResult.Yes)
+        var summary = $"Report written to\n{folder}\n\n{images.Count} plan image(s), {rows.Count} Spaces.\n{log}\nOpen the report now? (Print it to PDF from the browser.)";
+        if (TaskDialog.Show("Early Stage Daylight", summary, TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No) == TaskDialogResult.Yes)
         {
-            Process.Start(new ProcessStartInfo(dialog.FileName) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(htmlFile) { UseShellExecute = true });
         }
 
         return Result.Succeeded;
+    }
+
+    /// <summary>Exports one view as PNG; returns the file name relative to the folder, or null.</summary>
+    private static string? ExportImage(Document doc, View view, string folder, string prefix)
+    {
+        var options = new ImageExportOptions
+        {
+            ExportRange = ExportRange.SetOfViews,
+            FilePath = Path.Combine(folder, prefix),
+            ZoomType = ZoomFitType.FitToPage,
+            FitDirection = FitDirectionType.Horizontal,
+            PixelSize = 2400,
+            ImageResolution = ImageResolution.DPI_150,
+            HLRandWFViewsFileType = ImageFileType.PNG,
+            ShadowViewsFileType = ImageFileType.PNG,
+        };
+        options.SetViewsAndSheets([view.Id]);
+        try
+        {
+            doc.ExportImage(options);
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException)
+        {
+            return null;
+        }
+
+        // Revit appends the view type and name to the prefix; rename to a stable name.
+        var exported = Directory.GetFiles(folder, prefix + "*.png").FirstOrDefault();
+        if (exported is null)
+        {
+            return null;
+        }
+
+        var target = Path.Combine(folder, prefix + ".png");
+        if (!string.Equals(exported, target, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Move(exported, target, overwrite: true);
+        }
+
+        return Path.GetFileName(target);
     }
 }

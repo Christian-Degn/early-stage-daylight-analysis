@@ -17,7 +17,11 @@ internal sealed record ProjectSettings
 
     public bool PlaceTags { get; init; } = true;
 
-    public bool PlaceHeatmap { get; init; } = true;
+    /// <summary>Heatmap shown with Revit's analysis display (fast; not saved in the file, redrawn from stored results).</summary>
+    public bool AvfHeatmap { get; init; } = true;
+
+    /// <summary>Heatmap as filled regions (saved, for sheets; slower).</summary>
+    public bool FilledRegionHeatmap { get; init; }
 
     /// <summary>Create/update copies of the plan views coloured by DA_Category.</summary>
     public bool CategoryViews { get; init; }

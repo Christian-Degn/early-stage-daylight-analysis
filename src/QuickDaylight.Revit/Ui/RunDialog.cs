@@ -10,7 +10,7 @@ namespace QuickDaylight.Revit.Ui;
 /// <summary>A plan view the user can choose for tags.</summary>
 internal sealed record PlanViewChoice(string UniqueId, string Label, bool Checked);
 
-internal sealed record RunChoices(bool SelectedOnly, bool PlaceTags, bool PlaceHeatmap, bool CategoryViews, List<string> PlanViews);
+internal sealed record RunChoices(bool SelectedOnly, bool PlaceTags, bool AvfHeatmap, bool FilledRegionHeatmap, bool CategoryViews, List<string> PlanViews);
 
 /// <summary>Start dialog for Run (Live): scope, tags and plan views.</summary>
 internal static class RunDialog
@@ -33,10 +33,12 @@ internal static class RunDialog
         top.Children.Add(all);
         top.Children.Add(selected);
         top.Children.Add(new TextBlock { Text = "Plan output", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4) });
-        var heatmap = new CheckBox { Content = "Heatmap (filled regions per colour band) with legend", IsChecked = settings.PlaceHeatmap, Margin = new Thickness(0, 2, 0, 2) };
+        var heatmap = new CheckBox { Content = "Heatmap (analysis display, fast)", IsChecked = settings.AvfHeatmap, Margin = new Thickness(0, 2, 0, 2) };
+        var regions = new CheckBox { Content = "Heatmap as filled regions with legend (saved in the model, for sheets; slower)", IsChecked = settings.FilledRegionHeatmap, Margin = new Thickness(0, 2, 0, 2) };
         var tags = new CheckBox { Content = "Space tags (sDA %)", IsChecked = settings.PlaceTags, Margin = new Thickness(0, 2, 0, 2) };
         var category = new CheckBox { Content = "Category views (copies coloured Passed / Uncertain / Underperforming)", IsChecked = settings.CategoryViews, Margin = new Thickness(0, 2, 0, 2) };
         top.Children.Add(heatmap);
+        top.Children.Add(regions);
         top.Children.Add(tags);
         top.Children.Add(category);
         top.Children.Add(new TextBlock { Text = "in these plan views:", Margin = new Thickness(0, 8, 0, 4) });
@@ -86,6 +88,7 @@ internal static class RunDialog
             selected.IsChecked == true,
             tags.IsChecked == true,
             heatmap.IsChecked == true,
+            regions.IsChecked == true,
             category.IsChecked == true,
             boxes.Where(b => b.Box.IsChecked == true).Select(b => b.View.UniqueId).ToList());
     }

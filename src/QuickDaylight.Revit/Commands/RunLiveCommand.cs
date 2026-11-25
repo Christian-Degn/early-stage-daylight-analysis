@@ -378,6 +378,7 @@ internal sealed class ResultWriter : IExternalEventHandler
                 {
                     previous[r.Id] = PreviousResult.Read(space);
                     SpaceParameters.WriteResults(space, ResultParameters.Analysed(r, run));
+                    ResultStorage.Save(space, StoredResult.From(r, run));
                     analysedSpaces.Add(space);
                 }
                 else
@@ -392,6 +393,7 @@ internal sealed class ResultWriter : IExternalEventHandler
                 {
                     previous[uid] = PreviousResult.Read(space);
                     SpaceParameters.WriteResults(space, ResultParameters.NotAnalysed(status, reason, run.Started, run.Preset, run.Engine));
+                    ResultStorage.Clear(space);
                     cleared++;
                 }
             }
@@ -400,7 +402,8 @@ internal sealed class ResultWriter : IExternalEventHandler
             {
                 PlanViews = _choices.PlanViews,
                 PlaceTags = _choices.PlaceTags,
-                PlaceHeatmap = _choices.PlaceHeatmap,
+                AvfHeatmap = _choices.AvfHeatmap,
+                FilledRegionHeatmap = _choices.FilledRegionHeatmap,
                 CategoryViews = _choices.CategoryViews,
                 Previous = previous,
                 LastRunFolder = _runFolder,
@@ -408,9 +411,9 @@ internal sealed class ResultWriter : IExternalEventHandler
             settings.Save(_doc);
 
             // Plan output. Each part is caught on its own so a problem never undoes the results.
-            if (_choices.PlaceHeatmap)
+            if (_choices.FilledRegionHeatmap)
             {
-                regions = Try(sb, "Heatmap", () => HeatmapPlacer.Place(_doc, run, _choices.PlanViews, sb));
+                regions = Try(sb, "Heatmap (filled regions)", () => HeatmapPlacer.Place(_doc, run, _choices.PlanViews, sb));
             }
 
             var tagViews = _choices.PlanViews.ToList();
@@ -424,12 +427,34 @@ internal sealed class ResultWriter : IExternalEventHandler
                 tagsPlaced = Try(sb, "Tags", () => TagPlacer.Place(_doc, analysedSpaces, tagViews, sb));
             }
 
+            if (_choices.AvfHeatmap)
+            {
+                Try(sb, "Heatmap display style", () =>
+                {
+                    AvfHeatmap.PrepareViews(_doc, PlanViews(_choices.PlanViews));
+                    return 0;
+                });
+            }
+
             t.Commit();
+        }
+
+        // The AVF heatmap is not part of the model, so it is drawn after the transaction.
+        if (_choices.AvfHeatmap)
+        {
+            foreach (var view in PlanViews(_choices.PlanViews))
+            {
+                var shown = Try(sb, $"Heatmap in \"{view.Name}\"", () => AvfHeatmap.Show(_doc, view));
+                sb.AppendLine($"Heatmap (display) in \"{view.Name}\": {shown} Spaces. Use Heatmap on/off to show it again after reopening the model.");
+            }
         }
 
         sb.Insert(0, BuildSummary(run, tagsPlaced, regions, missing, cleared));
         return sb.ToString();
     }
+
+    private List<ViewPlan> PlanViews(IEnumerable<string> ids) =>
+        ids.Select(id => _doc.GetElement(id)).OfType<ViewPlan>().Where(v => v.GenLevel is not null).ToList();
 
     private static T? Try<T>(StringBuilder log, string what, Func<T> action)
     {

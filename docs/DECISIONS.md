@@ -2,6 +2,16 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-25: Heatmap with Revit's analysis display (AVF); results stored in the model; study report
+
+User's decision after the first heatmap test: filled regions did not look good and were slow. The tool is mainly a design tool, so the heatmap is a display, and a report is exported when a study is finished.
+
+- **Results stored in the model:** each analysed Space keeps its point results in Extensible Storage (`QuickDaylightResult`, compact JSON: run id, preset, engine, date, weather file, grid spacing and origin, sensor height, sDA, category, and (column, row, DA ‰) per cell; `StoredResult` in Core, unit tested). Spaces in a run's scope that are not analysed lose their stored result. This lets the heatmap be redrawn after reopening the model, also by colleagues.
+- **Heatmap = Analysis Visualization Framework (default).** Per Space, the grid cells are outlined (`CellOutlines`, Core: one patch per connected group of cells, holes kept, 1 mm inset) and turned into thin transient solids; the AVF result is drawn on their top faces at sensor height, so only the cells are coloured and the edge zone stays white. Display style `Dagslys – point DA`: solid colour ranges in the same ten bands as before, no grid or contour lines, Revit's legend. Drawn after the results transaction (in its own transaction if needed).
+- **AVF is not saved in the file.** The **Heatmap on/off** button (Results panel) redraws the heatmap in the active plan view from the stored results, or removes it.
+- **Filled regions stay** as a Run option, "Heatmap as filled regions … for sheets", **off by default** (setting renamed, so old projects start with it off).
+- **Export report** (replaces the Excel-only export): a folder `<project>_dagslys_<date_time>` with `report.html` (disclaimer, date, linked model, presets, true north, metric and categories, colour bands, plan images of the chosen plan views with the heatmap drawn, category views if they exist, results table coloured by category with area, glass area and glass/floor %), the PNGs (`plan_01.png` …, 2400 px, fit to page) and the Excel file. Open in a browser and print to PDF. `HtmlReport` in Core, unit tested.
+
 ## 2026-11-25: Phase 3 – plan output and overview
 
 Built as one batch with one Revit test round (user's request: fewer, larger test rounds).

@@ -113,14 +113,22 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
         progress?.Report(new("metrics", 0));
         var counts = AnnualIlluminance.CountHoursAbove(dc, sky.Values, sky.Patches, (float)resolved.IlluminanceThreshold);
         var spaces = new List<SpaceResult>();
+        var das = new List<double[]>();
         var offset = 0;
+        foreach (var grid in grids)
+        {
+            das.Add(DaylightMetrics.DaylightAutonomy(counts.AsSpan(offset, grid.Points.Count).ToArray(), sky.HourCount));
+            offset += grid.Points.Count;
+        }
+
+        // Merged spaces (same group) share the sDA of the whole zone.
+        var zoneSda = DaylightMetrics.ZoneSda(resolved.Spaces.Select((s, i) => (s.Group, (IReadOnlyList<double>)das[i])).ToList());
         for (var i = 0; i < resolved.Spaces.Count; i++)
         {
             var space = resolved.Spaces[i];
             var grid = grids[i];
-            var da = DaylightMetrics.DaylightAutonomy(counts.AsSpan(offset, grid.Points.Count).ToArray(), sky.HourCount);
-            offset += grid.Points.Count;
-            var fraction = DaylightMetrics.SpatialDaylightAutonomy(da);
+            var da = das[i];
+            var fraction = zoneSda[i];
             var percent = DaylightMetrics.ToPercent(fraction);
             spaces.Add(new SpaceResult
             {
@@ -131,6 +139,8 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
                 SdaPercent = percent,
                 SdaFraction = fraction,
                 Category = resolved.Categories.Categorize(percent),
+                Group = string.IsNullOrWhiteSpace(space.Group) ? null : space.Group,
+                OwnSdaPercent = DaylightMetrics.ToPercent(DaylightMetrics.SpatialDaylightAutonomy(da)),
                 GridSpacing = grid.Spacing,
                 GridOriginX = grid.OriginX,
                 GridOriginY = grid.OriginY,

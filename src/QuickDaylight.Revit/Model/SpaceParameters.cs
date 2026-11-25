@@ -30,6 +30,47 @@ internal static class SpaceParameters
         return true;
     }
 
+    /// <summary>Sets an integer parameter, or clears it when <paramref name="value"/> is null.</summary>
+    public static bool SetInteger(Element e, SharedParameterSpec spec, int? value)
+    {
+        var p = e.get_Parameter(spec.Guid);
+        if (p is null || p.IsReadOnly)
+        {
+            return false;
+        }
+
+        if (value is { } v)
+        {
+            return (p.HasValue && p.AsInteger() == v) || p.Set(v);
+        }
+
+        if (p.HasValue)
+        {
+            try
+            {
+                p.ClearValue();
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                // Some parameters cannot be empty; leave the old value (DA_Status tells it is not current).
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Writes the result parameters of a run to a Space.</summary>
+    public static void WriteResults(Element e, ResultParameters r)
+    {
+        SetInteger(e, ParameterSchema.Sda, r.Sda);
+        SetText(e, ParameterSchema.TagParameter, r.TagText);
+        SetText(e, ParameterSchema.Category, r.Category);
+        SetText(e, ParameterSchema.Status, r.Status);
+        SetText(e, ParameterSchema.LastRun, r.LastRun);
+        SetText(e, ParameterSchema.Preset, r.Preset);
+        SetText(e, ParameterSchema.Engine, r.Engine);
+    }
+
     public static SpaceUsage GetUsage(Element e) =>
         string.Equals(GetText(e, ParameterSchema.Usage)?.Trim(), nameof(SpaceUsage.Arbejdsrum), StringComparison.OrdinalIgnoreCase)
             ? SpaceUsage.Arbejdsrum

@@ -26,13 +26,6 @@ public sealed class PreviewCommand : PlannedCommand
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class RunLiveCommand : PlannedCommand
-{
-    protected override string Feature => "Run (Live)";
-    protected override string Planned => "phase 2, step 2e";
-}
-
-[Transaction(TransactionMode.Manual)]
 public sealed class VerifyCommand : PlannedCommand
 {
     protected override string Feature => "Verify uncertain";

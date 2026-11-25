@@ -2,6 +2,24 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-25: Phase 2e – Run (Live) in Revit
+
+- **Flow:** Run extracts the model on Revit's thread (≈2 s on Vejlsøvej), shows a start dialog (scope, tags, plan views), writes the job to `%LOCALAPPDATA%\QuickDaylight\jobs\` and starts `QuickDaylight.Worker.exe` as a separate process. A **modeless progress window** (with Cancel, which kills the Worker) follows its JSON-lines progress; Revit stays usable. When the Worker exits, an **ExternalEvent** writes the results in one transaction. Only one run at a time.
+- **Scope:** all analysable Spaces, or the selected Spaces (selecting Space tags also works), extended to the rest of their merge groups.
+- **Written per analysed Space:** `DA_sDA` (integer), `ING_DA_sDA` (tag text, e.g. `55%`), `DA_Category`, `DA_Status = OK`, `DA_LastRun` (ISO 8601 to the minute with offset), `DA_Preset`, `DA_Engine`. Mapping in Core (`ResultParameters`, unit tested).
+- **Spaces in scope that are not analysed** get their results **cleared** (no stale sDA on a tag) and `DA_Status = Excluded` (excluded by user / no windows) or `Warning` (not enclosed). The reason is listed in the result window.
+- **Merged zones:** Spaces with the same `DA_MergeGroup` are evaluated as one zone: sDA over all their points pooled, written to every Space in the group; the result window also shows each Space's own sDA. Each Space keeps its own grid and 0.5 m edge zone, so the open boundary between merged Spaces loses a 0.5 m strip on each side (v1; a grid on the merged outline is later).
+- **Tags:** the Quick Daylight Space tag is placed at the Space's location point in each chosen plan view on the Space's level, unless that view already has our tag for the Space (other tags are left alone). The chosen views and the "place tags" choice are **stored in the project** (Extensible Storage, JSON on a DataStorage element) and pre-selected next time.
+- **Scene granularity – one scene for the whole building per run** (all extracted geometry, all Spaces' points traced together). Benchmark on Vejlsøvej (50 Spaces, 17,505 surfaces, Live, 20-core PC, sky cached):
+
+  | Scenes | Wall time | oconv | rcontrib | sDA vs whole building |
+  |---|---|---|---|---|
+  | **One for all Spaces** | **6.8 s** | 0.7 s | 5.4 s | – |
+  | One per Space, full geometry | 75.5 s | 35.1 s | 19.6 s | mean −0.4, max 10 points (noise) |
+  | One per Space, geometry within 15 m | 38.3 s | 12.5 s | 12.5 s | mean +6.0, max 33 points (missing shading) |
+
+  Process start-up and `oconv` per scene dominate small scenes, and Radiance's octree makes a large scene cheap to trace. Cropping is both slower than one scene and biased. Per level would sit between the two and loses shading from other storeys, so it is not offered.
+
 ## 2026-11-25: Spaces are the analysis zones; the ARK rooms are optional
 
 After the first test on the Vejlsøvej VENT model (160 Spaces placed by Revit, 116 ARK rooms). **This replaces the room-based parts of the 2c/2d entry below.**

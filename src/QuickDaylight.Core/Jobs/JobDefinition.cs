@@ -103,7 +103,8 @@ public sealed record SurfaceDefinition(string Name, string Material, double[][] 
 }
 
 /// <summary>An analysis zone: floor outline in plan plus floor level.</summary>
-public sealed record SpaceDefinition(string Id, string Name, double[][] Floor, double FloorZ, SpaceUsage Usage = SpaceUsage.Bolig)
+/// <param name="Group">Merge group: spaces with the same group are evaluated as one zone (sDA over all their points).</param>
+public sealed record SpaceDefinition(string Id, string Name, double[][] Floor, double FloorZ, SpaceUsage Usage = SpaceUsage.Bolig, string? Group = null)
 {
     public Polygon2 FloorPolygon() => new(Floor.Select(p => new Point2(p[0], p[1])).ToList());
 }

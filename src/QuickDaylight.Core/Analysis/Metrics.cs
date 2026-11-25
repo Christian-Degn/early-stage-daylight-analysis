@@ -54,6 +54,21 @@ public static class DaylightMetrics
     public static double SpatialDaylightAutonomy(IReadOnlyList<double> da, double pointFraction = DefaultPointFraction) =>
         da.Count == 0 ? 0 : (double)da.Count(d => d >= pointFraction - 1e-12) / da.Count;
 
+    /// <summary>
+    /// sDA per space, where spaces with the same group are pooled: the zone's sDA is the share of passing points
+    /// over all its spaces' points, and every space in the group gets that value.
+    /// </summary>
+    public static double[] ZoneSda(IReadOnlyList<(string? Group, IReadOnlyList<double> Da)> spaces, double pointFraction = DefaultPointFraction)
+    {
+        var pooled = spaces
+            .Where(s => !string.IsNullOrWhiteSpace(s.Group))
+            .GroupBy(s => s.Group!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => SpatialDaylightAutonomy(g.SelectMany(s => s.Da).ToList(), pointFraction), StringComparer.Ordinal);
+        return spaces
+            .Select(s => !string.IsNullOrWhiteSpace(s.Group) ? pooled[s.Group!] : SpatialDaylightAutonomy(s.Da, pointFraction))
+            .ToArray();
+    }
+
     /// <summary>sDA as an integer percentage, rounded half away from zero.</summary>
     public static int ToPercent(double fraction) => (int)Math.Round(fraction * 100, MidpointRounding.AwayFromZero);
 }

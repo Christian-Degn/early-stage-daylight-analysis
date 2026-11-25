@@ -72,7 +72,7 @@ try
         preset = result.Preset,
         engine = result.Engine,
         timings = result.TimingsSeconds,
-        spaces = result.Spaces.Select(s => new { s.Id, s.Name, s.SdaPercent, category = s.Category.ToString(), points = s.Points.Count }),
+        spaces = result.Spaces.Select(s => new { s.Id, s.Name, s.SdaPercent, category = s.Category.ToString(), s.Group, points = s.Points.Count }),
     });
     Console.Error.WriteLine(Disclaimer.Text);
     return 0;

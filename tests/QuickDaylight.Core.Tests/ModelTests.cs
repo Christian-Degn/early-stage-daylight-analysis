@@ -368,3 +368,62 @@ public class ReportTests
     public void North_is_described_in_words(double degrees, string expected) =>
         Assert.Equal(expected, ModelCheckReport.NorthText(degrees).Replace(',', '.'));
 }
+
+public class ZoneSdaTests
+{
+    [Fact]
+    public void Spaces_without_group_keep_their_own_sda()
+    {
+        var sda = Core.Analysis.DaylightMetrics.ZoneSda([(null, [1.0, 0.0]), (null, [1.0, 1.0])]);
+        Assert.Equal([0.5, 1.0], sda);
+    }
+
+    [Fact]
+    public void Merged_spaces_share_the_pooled_sda()
+    {
+        // Kitchen 2 of 2 points pass, living room 1 of 6: zone = 3 of 8.
+        var sda = Core.Analysis.DaylightMetrics.ZoneSda(
+        [
+            ("1.01+1.02", [0.9, 0.8]),
+            ("1.01+1.02", [0.6, 0.1, 0.1, 0.1, 0.2, 0.3]),
+            (null, [0.7]),
+        ]);
+        Assert.Equal(3.0 / 8, sda[0], 9);
+        Assert.Equal(3.0 / 8, sda[1], 9);
+        Assert.Equal(1.0, sda[2]);
+    }
+
+    [Fact]
+    public void Result_parameters_for_an_analysed_space()
+    {
+        var run = new Core.Jobs.RunResult
+        {
+            JobName = "j", RunId = "r", Started = new DateTimeOffset(2026, 11, 25, 14, 3, 0, TimeSpan.FromHours(1)),
+            Engine = "CPU", Preset = "Live", RadianceParameters = "", GridSpacing = 0.5, WeatherFile = "w",
+            NorthAngleDegrees = 0, HourRankingKey = "", HourCount = 4380, IlluminanceThreshold = 300, Spaces = [], TimingsSeconds = [],
+        };
+        var space = new Core.Jobs.SpaceResult
+        {
+            Id = "s", Name = "n", Usage = Core.Analysis.SpaceUsage.Bolig, FloorArea = 10, SdaPercent = 55, SdaFraction = 0.55,
+            Category = Core.Analysis.DaylightCategory.Uncertain, GridSpacing = 0.5, GridOriginX = 0, GridOriginY = 0, Points = [],
+        };
+        var p = Core.Output.ResultParameters.Analysed(space, run);
+        Assert.Equal(55, p.Sda);
+        Assert.Equal("55%", p.TagText);
+        Assert.Equal("Uncertain", p.Category);
+        Assert.Equal("OK", p.Status);
+        Assert.Equal("2026-11-25T14:03+01:00", p.LastRun);
+        Assert.Equal("Live", p.Preset);
+        Assert.Equal("CPU", p.Engine);
+    }
+
+    [Fact]
+    public void Not_analysed_clears_results()
+    {
+        var p = Core.Output.ResultParameters.NotAnalysed("Excluded", "no windows", DateTimeOffset.Now, "Live", "CPU");
+        Assert.Null(p.Sda);
+        Assert.Equal("", p.TagText);
+        Assert.Equal("", p.Category);
+        Assert.Equal("Excluded", p.Status);
+    }
+}

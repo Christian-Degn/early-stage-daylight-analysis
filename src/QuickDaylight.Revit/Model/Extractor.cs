@@ -231,7 +231,8 @@ internal sealed class Extractor
         s.Label,
         s.Floor!.Vertices.Select(p => new[] { p.X, p.Y }).ToArray(),
         s.FloorZ,
-        SpaceParameters.GetUsage(s.Space));
+        SpaceParameters.GetUsage(s.Space),
+        s.MergeGroup);
 
     /// <summary>
     /// Angle from project north to true north of a document, counter-clockwise positive. Revit's ProjectPosition.Angle

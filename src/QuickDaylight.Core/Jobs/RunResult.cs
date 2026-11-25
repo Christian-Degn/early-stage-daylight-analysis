@@ -37,9 +37,16 @@ public sealed record SpaceResult
     public required string Name { get; init; }
     public required SpaceUsage Usage { get; init; }
     public required double FloorArea { get; init; }
+    /// <summary>sDA of the zone: the merge group if the space has one, otherwise the space itself.</summary>
     public required int SdaPercent { get; init; }
     public required double SdaFraction { get; init; }
     public required DaylightCategory Category { get; init; }
+
+    /// <summary>Merge group, if any.</summary>
+    public string? Group { get; init; }
+
+    /// <summary>sDA of this space's own points (equals <see cref="SdaPercent"/> without a group).</summary>
+    public int OwnSdaPercent { get; init; }
     public required double GridSpacing { get; init; }
     public required double GridOriginX { get; init; }
     public required double GridOriginY { get; init; }

@@ -286,7 +286,17 @@ internal sealed class ResultWriter : IExternalEventHandler
             }
 
             var run = RunResult.Load(Path.Combine(_runFolder, "results.json"));
-            var report = Write(run);
+            string report;
+            try
+            {
+                report = Write(run);
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Quick Daylight", $"The analysis finished, but the results could not be written to the Spaces:\n{ex.Message}\n\nResults are in {_runFolder}.");
+                return;
+            }
+
             var counts = run.Spaces.GroupBy(s => s.Category).ToDictionary(g => g.Key, g => g.Count());
             ReportWindow.Show(
                 app,
@@ -338,7 +348,14 @@ internal sealed class ResultWriter : IExternalEventHandler
 
             if (_choices.PlaceTags)
             {
-                tagsPlaced = TagPlacer.Place(_doc, analysedSpaces, _choices.PlanViews, sb);
+                try
+                {
+                    tagsPlaced = TagPlacer.Place(_doc, analysedSpaces, _choices.PlanViews, sb);
+                }
+                catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
+                {
+                    sb.AppendLine($"⚠ Tags could not be placed: {ex.Message}");
+                }
             }
 
             t.Commit();
@@ -401,13 +418,16 @@ internal static class TagPlacer
                 continue;
             }
 
-            var tagged = new FilteredElementCollector(doc, view.Id).OfClass(typeof(SpaceTag)).Cast<SpaceTag>()
+            // SpaceTag cannot be used with OfClass (it is not a native Revit class): filter by category instead.
+            var tagged = new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_MEPSpaceTags).WhereElementIsNotElementType().OfType<SpaceTag>()
                 .Where(t => t.GetTypeId() == symbolId || (doc.GetElement(t.GetTypeId()) as FamilySymbol)?.FamilyName == familyName)
                 .Select(t => t.Space?.Id)
                 .Where(id => id is not null)
                 .ToHashSet();
 
-            foreach (var space in spaces.Where(s => s.LevelId == view.GenLevel.Id && !tagged.Contains(s.Id)))
+            var onLevel = spaces.Where(s => s.LevelId == view.GenLevel.Id).ToList();
+            var before = placed;
+            foreach (var space in onLevel.Where(s => !tagged.Contains(s.Id)))
             {
                 if (space.Location is not LocationPoint lp)
                 {
@@ -421,6 +441,13 @@ internal static class TagPlacer
                     placed++;
                 }
             }
+
+            log.AppendLine($"Tags in \"{view.Name}\": {placed - before} placed, {onLevel.Count(s => tagged.Contains(s.Id))} already there ({onLevel.Count} analysed Spaces on {view.GenLevel.Name}).");
+        }
+
+        if (viewIds.Count == 0)
+        {
+            log.AppendLine("No plan views chosen, so no tags were placed.");
         }
 
         return placed;

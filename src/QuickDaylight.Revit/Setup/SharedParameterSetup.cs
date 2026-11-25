@@ -3,7 +3,7 @@ using QuickDaylight.Core.Output;
 
 namespace QuickDaylight.Revit.Setup;
 
-/// <summary>Adds the Quick Daylight shared parameters to MEP Spaces (brief section 8.1).</summary>
+/// <summary>Adds the Early Stage Daylight shared parameters to MEP Spaces (brief section 8.1).</summary>
 internal static class SharedParameterSetup
 {
     private const string Section = "Shared parameters on Spaces";

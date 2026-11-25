@@ -17,7 +17,7 @@ internal static class RunDialog
 {
     public static RunChoices? Show(UIApplication uiapp, string preset, int selectedCount, int allCount, bool placeTags, IReadOnlyList<PlanViewChoice> views)
     {
-        var w = WindowHelper.Create(uiapp, $"Quick Daylight – Run ({preset})", 560, 600);
+        var w = WindowHelper.Create(uiapp, $"Early Stage Daylight – Run ({preset})", 560, 600);
         var root = new DockPanel { Margin = new Thickness(12) };
 
         var top = new StackPanel();

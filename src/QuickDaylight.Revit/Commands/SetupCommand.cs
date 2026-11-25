@@ -18,16 +18,16 @@ public sealed class SetupCommand : IExternalCommand
         var doc = commandData.Application.ActiveUIDocument?.Document;
         if (doc is null || doc.IsFamilyDocument)
         {
-            TaskDialog.Show("Quick Daylight", "Open a project (not a family) and run Setup again.");
+            TaskDialog.Show("Early Stage Daylight", "Open a project (not a family) and run Setup again.");
             return Result.Cancelled;
         }
 
         var report = new SetupReport();
         Family? tag;
-        using (var group = new TransactionGroup(doc, "Quick Daylight: Setup"))
+        using (var group = new TransactionGroup(doc, "Early Stage Daylight: Setup"))
         {
             group.Start();
-            using (var t = new Transaction(doc, "Quick Daylight: Setup"))
+            using (var t = new Transaction(doc, "Early Stage Daylight: Setup"))
             {
                 t.Start();
                 SharedParameterSetup.Run(doc, AddinPaths.SharedParameterFile, report);
@@ -36,7 +36,7 @@ public sealed class SetupCommand : IExternalCommand
                 if (t.Commit() != TransactionStatus.Committed)
                 {
                     group.RollBack();
-                    TaskDialog.Show("Quick Daylight", "Setup failed: Revit did not accept the changes.");
+                    TaskDialog.Show("Early Stage Daylight", "Setup failed: Revit did not accept the changes.");
                     return Result.Failed;
                 }
             }
@@ -50,7 +50,7 @@ public sealed class SetupCommand : IExternalCommand
             SpaceTagSetup.CheckReadsTagParameter(doc, tag, report);
         }
 
-        new TaskDialog("Quick Daylight")
+        new TaskDialog("Early Stage Daylight")
         {
             MainInstruction = report.Warnings > 0
                 ? $"Setup finished with {report.Warnings} warning(s)."

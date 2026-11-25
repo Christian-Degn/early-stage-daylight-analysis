@@ -29,13 +29,13 @@ public sealed class RunLiveCommand : IExternalCommand
         var uiapp = commandData.Application;
         if (_running is not null)
         {
-            TaskDialog.Show("Quick Daylight", "An analysis is already running.");
+            TaskDialog.Show("Early Stage Daylight", "An analysis is already running.");
             return Result.Cancelled;
         }
 
         if (!File.Exists(AddinPaths.WorkerExe))
         {
-            TaskDialog.Show("Quick Daylight", $"The Worker is missing: {AddinPaths.WorkerExe}");
+            TaskDialog.Show("Early Stage Daylight", $"The Worker is missing: {AddinPaths.WorkerExe}");
             return Result.Failed;
         }
 
@@ -71,7 +71,7 @@ public sealed class RunLiveCommand : IExternalCommand
         var toRun = scope.Where(s => s.Analysable).Select(s => s.Space.UniqueId).ToHashSet();
         if (toRun.Count == 0)
         {
-            TaskDialog.Show("Quick Daylight", "No analysable Spaces in the selection. Run Model check to see why.");
+            TaskDialog.Show("Early Stage Daylight", "No analysable Spaces in the selection. Run Model check to see why.");
             return Result.Cancelled;
         }
 
@@ -144,7 +144,7 @@ internal sealed class ResultWriter : IExternalEventHandler
 
     public ExternalEvent? Event { get; set; }
 
-    public string GetName() => "Quick Daylight: write results";
+    public string GetName() => "Early Stage Daylight: write results";
 
     public void Start(UIApplication uiapp, JobDefinition job)
     {
@@ -154,7 +154,7 @@ internal sealed class ResultWriter : IExternalEventHandler
         var jobPath = Path.Combine(jobsFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}.json");
         File.WriteAllText(jobPath, JsonSerializer.Serialize(job, Json.Options));
 
-        _progress = new ProgressWindow(uiapp, $"Quick Daylight – Live ({_spaceCount} Spaces)", Cancel);
+        _progress = new ProgressWindow(uiapp, $"Early Stage Daylight – Live ({_spaceCount} Spaces)", Cancel);
         _progress.Show();
 
         var psi = new ProcessStartInfo(AddinPaths.WorkerExe)
@@ -269,19 +269,19 @@ internal sealed class ResultWriter : IExternalEventHandler
         {
             if (_cancelled)
             {
-                TaskDialog.Show("Quick Daylight", "The analysis was cancelled. Nothing was written.");
+                TaskDialog.Show("Early Stage Daylight", "The analysis was cancelled. Nothing was written.");
                 return;
             }
 
             if (_error is not null || _runFolder is null)
             {
-                TaskDialog.Show("Quick Daylight", $"The analysis failed: {_error ?? "no result"}");
+                TaskDialog.Show("Early Stage Daylight", $"The analysis failed: {_error ?? "no result"}");
                 return;
             }
 
             if (!_doc.IsValidObject)
             {
-                TaskDialog.Show("Quick Daylight", $"The project was closed before the analysis finished. Results are in {_runFolder}.");
+                TaskDialog.Show("Early Stage Daylight", $"The project was closed before the analysis finished. Results are in {_runFolder}.");
                 return;
             }
 
@@ -293,14 +293,14 @@ internal sealed class ResultWriter : IExternalEventHandler
             }
             catch (Exception ex)
             {
-                TaskDialog.Show("Quick Daylight", $"The analysis finished, but the results could not be written to the Spaces:\n{ex.Message}\n\nResults are in {_runFolder}.");
+                TaskDialog.Show("Early Stage Daylight", $"The analysis finished, but the results could not be written to the Spaces:\n{ex.Message}\n\nResults are in {_runFolder}.");
                 return;
             }
 
             var counts = run.Spaces.GroupBy(s => s.Category).ToDictionary(g => g.Key, g => g.Count());
             ReportWindow.Show(
                 app,
-                "Quick Daylight – Results",
+                "Early Stage Daylight – Results",
                 $"{run.Spaces.Count} Spaces analysed: {counts.GetValueOrDefault(DaylightCategory.Passed)} Passed, " +
                 $"{counts.GetValueOrDefault(DaylightCategory.Uncertain)} Uncertain, {counts.GetValueOrDefault(DaylightCategory.Underperforming)} Underperforming.",
                 report);
@@ -319,7 +319,7 @@ internal sealed class ResultWriter : IExternalEventHandler
         var cleared = 0;
         var analysedSpaces = new List<Space>();
 
-        using (var t = WarningSwallower.Start(_doc, "Quick Daylight: write results", out _))
+        using (var t = WarningSwallower.Start(_doc, "Early Stage Daylight: write results", out _))
         {
             foreach (var r in run.Spaces)
             {
@@ -395,7 +395,7 @@ internal sealed class ResultWriter : IExternalEventHandler
     }
 }
 
-/// <summary>Places the Quick Daylight Space tag in the chosen plan views.</summary>
+/// <summary>Places the Early Stage Daylight Space tag in the chosen plan views.</summary>
 internal static class TagPlacer
 {
     /// <returns>Number of tags placed.</returns>

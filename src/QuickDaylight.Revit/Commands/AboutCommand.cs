@@ -18,7 +18,7 @@ public sealed class AboutCommand : IExternalCommand
         var sb = new StringBuilder();
         var ok = true;
 
-        sb.AppendLine($"Quick Daylight {AddinPaths.Version}");
+        sb.AppendLine($"Early Stage Daylight {AddinPaths.Version}");
         sb.AppendLine($"Revit {app.VersionNumber} ({app.SubVersionNumber}, build {app.VersionBuild})");
         sb.AppendLine($"Add-in folder: {AddinPaths.AddinFolder}");
         sb.AppendLine();
@@ -49,9 +49,9 @@ public sealed class AboutCommand : IExternalCommand
             }
         }
 
-        var dialog = new TaskDialog("Quick Daylight")
+        var dialog = new TaskDialog("Early Stage Daylight")
         {
-            MainInstruction = ok ? "Quick Daylight is installed correctly." : "Quick Daylight is missing files.",
+            MainInstruction = ok ? "Early Stage Daylight is installed correctly." : "Early Stage Daylight is missing files.",
             MainContent = sb.ToString(),
             FooterText = Disclaimer.Text,
         };

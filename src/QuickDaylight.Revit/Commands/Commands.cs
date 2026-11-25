@@ -13,7 +13,7 @@ public abstract class PlannedCommand : IExternalCommand
 
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
-        TaskDialog.Show("Quick Daylight", $"{Feature} is not implemented yet ({Planned}).");
+        TaskDialog.Show("Early Stage Daylight", $"{Feature} is not implemented yet ({Planned}).");
         return Result.Cancelled;
     }
 }

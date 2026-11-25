@@ -4,7 +4,7 @@ using QuickDaylight.Core.Output;
 
 namespace QuickDaylight.Revit.Model;
 
-/// <summary>Reads and writes the Quick Daylight shared parameters on a Space, by GUID.</summary>
+/// <summary>Reads and writes the Early Stage Daylight shared parameters on a Space, by GUID.</summary>
 internal static class SpaceParameters
 {
     public static string? GetText(Element e, SharedParameterSpec spec) =>
@@ -76,7 +76,7 @@ internal static class SpaceParameters
             ? SpaceUsage.Arbejdsrum
             : SpaceUsage.Bolig;
 
-    /// <summary>True when the Spaces category has the Quick Daylight parameters (Setup has run).</summary>
+    /// <summary>True when the Spaces category has the Early Stage Daylight parameters (Setup has run).</summary>
     public static bool IsSetUp(Document doc) =>
         SharedParameterElement.Lookup(doc, ParameterSchema.LinkedRoomUid.Guid) is not null;
 

@@ -24,13 +24,13 @@ public sealed class SyncSpacesCommand : IExternalCommand
         var doc = uiapp.ActiveUIDocument?.Document;
         if (doc is null || doc.IsFamilyDocument)
         {
-            TaskDialog.Show("Quick Daylight", "Open a project (not a family).");
+            TaskDialog.Show("Early Stage Daylight", "Open a project (not a family).");
             return Result.Cancelled;
         }
 
         if (!SpaceParameters.IsSetUp(doc))
         {
-            TaskDialog.Show("Quick Daylight", "Run Setup first. The Spaces need the Quick Daylight parameters.");
+            TaskDialog.Show("Early Stage Daylight", "Run Setup first. The Spaces need the Early Stage Daylight parameters.");
             return Result.Cancelled;
         }
 
@@ -44,7 +44,7 @@ public sealed class SyncSpacesCommand : IExternalCommand
         if (!link.IsRoomBounding(doc))
         {
             var answer = TaskDialog.Show(
-                "Quick Daylight",
+                "Early Stage Daylight",
                 $"The link \"{link.Name}\" is not room bounding, so Spaces cannot find the walls of the linked model.\n\nTurn on Room Bounding for the link?",
                 TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No);
             if (answer != TaskDialogResult.Yes)
@@ -70,7 +70,7 @@ public sealed class SyncSpacesCommand : IExternalCommand
         var create = false;
         if (toCreate.Count > 0)
         {
-            var dialog = new TaskDialog("Quick Daylight")
+            var dialog = new TaskDialog("Early Stage Daylight")
             {
                 MainInstruction = $"{toCreate.Count} room(s) in the linked model have no Space.",
                 MainContent = "Create Spaces for them? Name and number are copied from the room.\n\n" +
@@ -93,7 +93,7 @@ public sealed class SyncSpacesCommand : IExternalCommand
         var created = new List<(Space Space, LinkedRoom Room)>();
 
         WarningSwallower swallower;
-        using (var t = WarningSwallower.Start(doc, "Quick Daylight: Sync Spaces", out swallower))
+        using (var t = WarningSwallower.Start(doc, "Early Stage Daylight: Sync Spaces", out swallower))
         {
             if (turnOnRoomBounding && !link.SetRoomBounding(doc))
             {
@@ -176,7 +176,7 @@ public sealed class SyncSpacesCommand : IExternalCommand
         }
 
         report.AppendLine();
-        report.AppendLine("Existing Spaces were not renamed, renumbered, moved or resized. Only Quick Daylight parameters were written.");
+        report.AppendLine("Existing Spaces were not renamed, renumbered, moved or resized. Only Early Stage Daylight parameters were written.");
 
         if (problems.Count > 0)
         {
@@ -194,7 +194,7 @@ public sealed class SyncSpacesCommand : IExternalCommand
             report.AppendLine($"Revit warnings suppressed: {swallower.Warnings.Count} (e.g. \"{swallower.Warnings[0]}\")");
         }
 
-        ReportWindow.Show(uiapp, "Quick Daylight – Create/Sync Spaces", problems.Count == 0 ? "Spaces are linked to the rooms." : $"Spaces synced. {problems.Count} item(s) to check.", report.ToString());
+        ReportWindow.Show(uiapp, "Early Stage Daylight – Create/Sync Spaces", problems.Count == 0 ? "Spaces are linked to the rooms." : $"Spaces synced. {problems.Count} item(s) to check.", report.ToString());
         return Result.Succeeded;
     }
 

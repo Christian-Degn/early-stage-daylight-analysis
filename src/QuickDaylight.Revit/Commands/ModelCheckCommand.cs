@@ -20,13 +20,13 @@ internal static class ExtractionCommand
         var doc = uiapp.ActiveUIDocument?.Document;
         if (doc is null || doc.IsFamilyDocument)
         {
-            TaskDialog.Show("Quick Daylight", "Open a project (not a family).");
+            TaskDialog.Show("Early Stage Daylight", "Open a project (not a family).");
             return null;
         }
 
         if (!SpaceParameters.IsSetUp(doc))
         {
-            TaskDialog.Show("Quick Daylight", "Run Setup first.");
+            TaskDialog.Show("Early Stage Daylight", "Run Setup first.");
             return null;
         }
 
@@ -74,13 +74,13 @@ public sealed class ModelCheckCommand : IExternalCommand
         }
 
         actions.Add("Export diagnostics");
-        var choice = ReportWindow.Show(uiapp, "Quick Daylight – Model check", heading, report.ToText(), [.. actions]);
+        var choice = ReportWindow.Show(uiapp, "Early Stage Daylight – Model check", heading, report.ToText(), [.. actions]);
         var chosen = choice >= 0 ? actions[choice] : null;
 
         if (chosen?.StartsWith("Apply", StringComparison.Ordinal) == true)
         {
             var count = ApplyMerges(doc, pending);
-            TaskDialog.Show("Quick Daylight", $"DA_MergeGroup set on {count} Space(s). Merged Spaces are analysed as one zone. Clear DA_MergeGroup on a Space to undo.");
+            TaskDialog.Show("Early Stage Daylight", $"DA_MergeGroup set on {count} Space(s). Merged Spaces are analysed as one zone. Clear DA_MergeGroup on a Space to undo.");
         }
         else if (chosen == "Export diagnostics")
         {
@@ -110,7 +110,7 @@ public sealed class ModelCheckCommand : IExternalCommand
     private static int ApplyMerges(Document doc, List<(MergeSuggestion Suggestion, List<ExtractedSpace> Spaces)> merges)
     {
         var count = 0;
-        using var t = new Transaction(doc, "Quick Daylight: Apply merge suggestions");
+        using var t = new Transaction(doc, "Early Stage Daylight: Apply merge suggestions");
         t.Start();
         foreach (var (suggestion, spaces) in merges)
         {

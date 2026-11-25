@@ -60,7 +60,7 @@ internal sealed class LinkedModel
 
         if (links.Count == 0)
         {
-            TaskDialog.Show("Quick Daylight", requireRooms
+            TaskDialog.Show("Early Stage Daylight", requireRooms
                 ? "No loaded linked model with rooms was found. Link the ARK model (shared coordinates) and make sure it is loaded."
                 : "No loaded linked model was found. Link the ARK model (shared coordinates) and make sure it is loaded.");
             return null;

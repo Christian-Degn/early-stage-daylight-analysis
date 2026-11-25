@@ -5,7 +5,7 @@ using QuickDaylight.Core.Jobs;
 
 namespace QuickDaylight.Revit.Model;
 
-/// <summary>Quick Daylight settings stored in the project (Extensible Storage on a DataStorage element), as JSON.</summary>
+/// <summary>Early Stage Daylight settings stored in the project (Extensible Storage on a DataStorage element), as JSON.</summary>
 internal sealed record ProjectSettings
 {
     private static readonly Guid SchemaGuid = new("9d2a7c41-6b3e-4f58-a1d0-3c7e5b8f2a64");

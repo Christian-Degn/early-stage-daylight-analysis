@@ -1,6 +1,6 @@
-# Quick Daylight
+# Early Stage Daylight
 
-Revit 2025+ add-in for fast, early-stage daylight analysis (sDA, 300 lux / 50% of hours) using Radiance.
+Revit 2025+ add-in (code name QuickDaylight) for fast, early-stage daylight analysis (sDA, 300 lux / 50% of hours) using Radiance.
 
 > **Indledende dagslysanalyse – ikke dokumentation.** This tool is for early design checks. It does not replace the verified calculation.
 

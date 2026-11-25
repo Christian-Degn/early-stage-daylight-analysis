@@ -2,6 +2,20 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-25: Phase 3 – plan output and overview
+
+Built as one batch with one Revit test round (user's request: fewer, larger test rounds).
+
+- **Heatmap** (`HeatmapRegions`, Core, unit tested): each sensor point's grid cell (spacing × spacing) gets the band of its point DA; cells of the same band in one Space are merged into **one filled region per band per Space**, traced as outline loops (outer counter-clockwise, holes clockwise; where cells touch only at a corner the tracer turns left, so loops stay simple). Only the grid cells are coloured, so the 0.5 m edge zone stays white, as in the Honeybee plots. Types `DA_00-10` … `DA_90-100` from Setup.
+- **Own elements only:** heatmap regions and legend elements are marked with Extensible Storage (`QuickDaylightElement`: kind + Space UniqueId). A run deletes and redraws the regions of the Spaces it ran, and the legend in that view; everything else is left alone.
+- **Legend** to the right of the heatmap (15 mm on paper): the disclaimer, "point DA (share of the 4380 brightest hours ≥ 300 lux)", preset, weather file, date, engine, and the ten colour bands as small filled regions with labels. Sizes follow the view scale.
+- **Region plane:** filled regions are created at the view's level elevation; if Revit refuses, the view origin height and 0 are tried, and the height that works is kept for that view.
+- **Category views:** optional in the Run dialog. A copy of each chosen plan view, named `<view> – Dagslys kategori` (duplicate without detailing, view template removed), with the Space colour scheme `Dagslys – kategori` on `DA_Category`: Passed green, Uncertain yellow, Underperforming red. The scheme is copied from an existing Space colour scheme (Revit's API cannot create one from nothing; the result window says so if the project has none). A colour fill legend and the disclaimer are placed; tags are placed in these views too.
+- **Results overview:** all placed Spaces with level, number, name, usage, sDA, category, change since last run, status, preset and last run; sortable columns, filter (category / Excluded / Not run), totals; double-click selects and zooms to the Space.
+- **Change since last run:** when a run writes a Space, its previous `DA_Category` and `DA_sDA` are stored in the project settings (Extensible Storage). Shown as "Uncertain → Passed", "+4 points", "new".
+- **Excel export:** one row per placed Space: level, number, name, usage, analysis floor area, exterior glass area, glass/floor %, sDA, category, status, preset, engine, last run; header row bold and frozen, autofilter, disclaimer in the last row. Written by a small built-in `.xlsx` writer (Core, unit tested) so the add-in has no Excel/OpenXML dependency that could clash with assemblies loaded in Revit. Glass/floor % is included because it supports the 10 % alternative method.
+- **Verify uncertain:** the same flow as Run with the Verify preset (0.25 m grid, `-ab 5 -ad 5000`). Default scope: Spaces whose `DA_Category` is Uncertain; or the selection. Writes `DA_Preset = Verify`.
+
 ## 2026-11-25: Phase 2e – Run (Live) in Revit
 
 - **Flow:** Run extracts the model on Revit's thread (≈2 s on Vejlsøvej), shows a start dialog (scope, tags, plan views), writes the job to `%LOCALAPPDATA%\QuickDaylight\jobs\` and starts `QuickDaylight.Worker.exe` as a separate process. A **modeless progress window** (with Cancel, which kills the Worker) follows its JSON-lines progress; Revit stays usable. When the Worker exits, an **ExternalEvent** writes the results in one transaction. Only one run at a time.

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using QuickDaylight.Core.Jobs;
+using QuickDaylight.Core.Output;
 
 namespace QuickDaylight.Revit.Model;
 
@@ -15,6 +16,14 @@ internal sealed record ProjectSettings
     public List<string> PlanViews { get; init; } = [];
 
     public bool PlaceTags { get; init; } = true;
+
+    public bool PlaceHeatmap { get; init; } = true;
+
+    /// <summary>Create/update copies of the plan views coloured by DA_Category.</summary>
+    public bool CategoryViews { get; init; }
+
+    /// <summary>Each Space's result before the latest run that wrote it (for "change since last run").</summary>
+    public Dictionary<string, PreviousResult> Previous { get; init; } = [];
 
     public static ProjectSettings Load(Document doc)
     {
@@ -64,5 +73,16 @@ internal sealed record ProjectSettings
         builder.SetWriteAccessLevel(AccessLevel.Public);
         builder.AddSimpleField(Field, typeof(string));
         return builder.Finish();
+    }
+}
+
+/// <summary>A Space's category and sDA as they were before a run overwrote them.</summary>
+internal sealed record PreviousResult(string? Category, int? Sda)
+{
+    public static PreviousResult Read(Element space)
+    {
+        var category = SpaceParameters.GetText(space, ParameterSchema.Category);
+        var p = space.get_Parameter(ParameterSchema.Sda.Guid);
+        return new PreviousResult(string.IsNullOrEmpty(category) ? null : category, p is { HasValue: true } ? p.AsInteger() : null);
     }
 }

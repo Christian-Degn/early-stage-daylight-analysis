@@ -26,27 +26,6 @@ public sealed class PreviewCommand : PlannedCommand
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class VerifyCommand : PlannedCommand
-{
-    protected override string Feature => "Verify uncertain";
-    protected override string Planned => "phase 3";
-}
-
-[Transaction(TransactionMode.Manual)]
-public sealed class ResultsOverviewCommand : PlannedCommand
-{
-    protected override string Feature => "Results overview";
-    protected override string Planned => "phase 3";
-}
-
-[Transaction(TransactionMode.Manual)]
-public sealed class ExportCommand : PlannedCommand
-{
-    protected override string Feature => "Excel export";
-    protected override string Planned => "phase 3";
-}
-
-[Transaction(TransactionMode.Manual)]
 public sealed class SettingsCommand : PlannedCommand
 {
     protected override string Feature => "Settings";

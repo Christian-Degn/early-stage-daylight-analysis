@@ -16,13 +16,18 @@ using QuickDaylight.Revit.Ui;
 namespace QuickDaylight.Revit.Commands;
 
 /// <summary>
-/// Run (Live): extracts the analysis model, runs the out-of-process Worker while Revit stays usable, then writes the
-/// results to the Spaces and places tags through an ExternalEvent (brief sections 7–8).
+/// Shared flow of Run (Live) and Verify uncertain: extracts the analysis model, runs the out-of-process Worker while
+/// Revit stays usable, then writes the results, heatmaps, category views and tags through an ExternalEvent
+/// (brief sections 7–8).
 /// </summary>
-[Transaction(TransactionMode.Manual)]
-public sealed class RunLiveCommand : IExternalCommand
+public abstract class RunCommandBase : IExternalCommand
 {
     private static ResultWriter? _running;
+
+    protected abstract Preset Preset { get; }
+
+    /// <summary>The default scope when nothing is selected: all analysable Spaces (Live) or the Uncertain ones (Verify).</summary>
+    private protected abstract (string Label, Func<ExtractedSpace, bool> Filter) DefaultScope { get; }
 
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
@@ -47,44 +52,50 @@ public sealed class RunLiveCommand : IExternalCommand
         var extraction = Extractor.Run(doc, link);
         var settings = ProjectSettings.Load(doc);
 
-        // Scope: selected Spaces (or Spaces of selected tags), extended to their merge groups; otherwise all.
+        // Scope: selected Spaces (or Spaces of selected tags), extended to their merge groups; otherwise the default.
         var selectedIds = SelectedSpaces(uiapp.ActiveUIDocument, doc);
-        var analysable = extraction.Spaces.Where(s => s.Analysable).ToList();
-        var groupsOfSelected = extraction.Spaces.Where(s => selectedIds.Contains(s.Space.UniqueId) && s.MergeGroup is not null).Select(s => s.MergeGroup).ToHashSet();
-        var selectedScope = extraction.Spaces
-            .Where(s => selectedIds.Contains(s.Space.UniqueId) || (s.MergeGroup is not null && groupsOfSelected.Contains(s.MergeGroup)))
-            .ToList();
+        var (defaultLabel, defaultFilter) = DefaultScope;
+        var defaultScope = WithGroups(extraction.Spaces, extraction.Spaces.Where(defaultFilter).Select(s => s.Space.UniqueId).ToHashSet());
+        var selectedScope = WithGroups(extraction.Spaces, selectedIds);
 
         var views = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
-            .Where(v => !v.IsTemplate && v.ViewType == ViewType.FloorPlan && v.GenLevel is not null)
+            .Where(v => !v.IsTemplate && v.ViewType == ViewType.FloorPlan && v.GenLevel is not null && !v.Name.EndsWith(CategoryViews.Suffix, StringComparison.Ordinal))
             .OrderBy(v => v.GenLevel.ProjectElevation).ThenBy(v => v.Name)
             .Select(v => new PlanViewChoice(v.UniqueId, $"{v.GenLevel.Name}  –  {v.Name}", settings.PlanViews.Contains(v.UniqueId)))
             .ToList();
 
-        var choices = RunDialog.Show(uiapp, Preset.Live.Name, selectedScope.Count, analysable.Count, settings.PlaceTags, views);
+        var choices = RunDialog.Show(
+            uiapp,
+            Preset.Name,
+            $"{defaultLabel} ({defaultScope.Count(s => s.Analysable)})",
+            selectedScope.Count,
+            settings,
+            views);
         if (choices is null)
         {
             return Result.Cancelled;
         }
 
-        var scope = choices.SelectedOnly ? selectedScope : extraction.Spaces;
+        var scope = choices.SelectedOnly ? selectedScope : defaultScope;
         var toRun = scope.Where(s => s.Analysable).Select(s => s.Space.UniqueId).ToHashSet();
         if (toRun.Count == 0)
         {
-            TaskDialog.Show("Early Stage Daylight", "No analysable Spaces in the selection. Run Model check to see why.");
+            TaskDialog.Show("Early Stage Daylight", choices.SelectedOnly
+                ? "No analysable Spaces in the selection. Run Model check to see why."
+                : $"No Spaces to run ({defaultLabel.ToLowerInvariant()}).");
             return Result.Cancelled;
         }
 
         var job = extraction.Job with
         {
-            Preset = Preset.Live.Name,
+            Preset = Preset.Name,
             Spaces = extraction.Job.Spaces.Where(s => toRun.Contains(s.Id)).ToList(),
         };
 
         // Spaces in scope that are not analysed get their results cleared and a status with the reason.
         var notAnalysed = scope.Where(s => !s.Analysable).Select(s => (s.Space.UniqueId, Status: s.Enclosed ? SpaceStatus.Excluded : SpaceStatus.Warning, Reason: Reason(s))).ToList();
 
-        var writer = new ResultWriter(doc, choices, notAnalysed, extraction.Report.ExtractionSeconds);
+        var writer = new ResultWriter(doc, choices, notAnalysed, extraction.Report.ExtractionSeconds, Preset.Name);
         writer.Event = ExternalEvent.Create(writer);
         _running = writer;
         writer.Start(uiapp, job);
@@ -92,6 +103,13 @@ public sealed class RunLiveCommand : IExternalCommand
     }
 
     internal static void Finished() => _running = null;
+
+    /// <summary>The given Spaces plus all other Spaces of their merge groups.</summary>
+    private static List<ExtractedSpace> WithGroups(List<ExtractedSpace> all, HashSet<string> ids)
+    {
+        var groups = all.Where(s => ids.Contains(s.Space.UniqueId) && s.MergeGroup is not null).Select(s => s.MergeGroup).ToHashSet();
+        return all.Where(s => ids.Contains(s.Space.UniqueId) || (s.MergeGroup is not null && groups.Contains(s.MergeGroup))).ToList();
+    }
 
     private static string Reason(ExtractedSpace s) =>
         s.UserExcluded ? "excluded by user (DA_Exclude)"
@@ -119,6 +137,25 @@ public sealed class RunLiveCommand : IExternalCommand
     }
 }
 
+/// <summary>Run (Live): quick analysis of all or selected Spaces.</summary>
+[Transaction(TransactionMode.Manual)]
+public sealed class RunLiveCommand : RunCommandBase
+{
+    protected override Preset Preset => Preset.Live;
+
+    private protected override (string Label, Func<ExtractedSpace, bool> Filter) DefaultScope => ("All analysable Spaces", s => s.Analysable);
+}
+
+/// <summary>Verify uncertain: re-runs the Uncertain (or selected) Spaces with the finer Verify preset.</summary>
+[Transaction(TransactionMode.Manual)]
+public sealed class VerifyCommand : RunCommandBase
+{
+    protected override Preset Preset => Preset.Verify;
+
+    private protected override (string Label, Func<ExtractedSpace, bool> Filter) DefaultScope =>
+        ("Uncertain Spaces", s => s.Analysable && SpaceParameters.GetText(s.Space, ParameterSchema.Category) == nameof(DaylightCategory.Uncertain));
+}
+
 /// <summary>Runs the Worker in the background and writes its results back on Revit's API thread.</summary>
 internal sealed class ResultWriter : IExternalEventHandler
 {
@@ -132,14 +169,16 @@ internal sealed class ResultWriter : IExternalEventHandler
     private string? _runFolder;
     private string? _error;
     private bool _cancelled;
+    private readonly string _preset;
     private int _spaceCount;
 
-    public ResultWriter(Document doc, RunChoices choices, List<(string, string, string)> notAnalysed, double extractionSeconds)
+    public ResultWriter(Document doc, RunChoices choices, List<(string, string, string)> notAnalysed, double extractionSeconds, string preset)
     {
         _doc = doc;
         _choices = choices;
         _notAnalysed = notAnalysed;
         _extractionSeconds = extractionSeconds;
+        _preset = preset;
     }
 
     public ExternalEvent? Event { get; set; }
@@ -154,7 +193,7 @@ internal sealed class ResultWriter : IExternalEventHandler
         var jobPath = Path.Combine(jobsFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}.json");
         File.WriteAllText(jobPath, JsonSerializer.Serialize(job, Json.Options));
 
-        _progress = new ProgressWindow(uiapp, $"Early Stage Daylight – Live ({_spaceCount} Spaces)", Cancel);
+        _progress = new ProgressWindow(uiapp, $"Early Stage Daylight – {_preset} ({_spaceCount} Spaces)", Cancel);
         _progress.Show();
 
         var psi = new ProcessStartInfo(AddinPaths.WorkerExe)
@@ -307,7 +346,7 @@ internal sealed class ResultWriter : IExternalEventHandler
         }
         finally
         {
-            RunLiveCommand.Finished();
+            RunCommandBase.Finished();
         }
     }
 
@@ -315,9 +354,12 @@ internal sealed class ResultWriter : IExternalEventHandler
     {
         var sb = new StringBuilder();
         var tagsPlaced = 0;
+        var regions = 0;
         var missing = 0;
         var cleared = 0;
         var analysedSpaces = new List<Space>();
+        var settings = ProjectSettings.Load(_doc);
+        var previous = new Dictionary<string, PreviousResult>(settings.Previous);
 
         using (var t = WarningSwallower.Start(_doc, "Early Stage Daylight: write results", out _))
         {
@@ -325,6 +367,7 @@ internal sealed class ResultWriter : IExternalEventHandler
             {
                 if (_doc.GetElement(r.Id) is Space space)
                 {
+                    previous[r.Id] = PreviousResult.Read(space);
                     SpaceParameters.WriteResults(space, ResultParameters.Analysed(r, run));
                     analysedSpaces.Add(space);
                 }
@@ -338,39 +381,65 @@ internal sealed class ResultWriter : IExternalEventHandler
             {
                 if (_doc.GetElement(uid) is Space space)
                 {
+                    previous[uid] = PreviousResult.Read(space);
                     SpaceParameters.WriteResults(space, ResultParameters.NotAnalysed(status, reason, run.Started, run.Preset, run.Engine));
                     cleared++;
                 }
             }
 
-            var settings = ProjectSettings.Load(_doc) with { PlanViews = _choices.PlanViews, PlaceTags = _choices.PlaceTags };
+            settings = settings with
+            {
+                PlanViews = _choices.PlanViews,
+                PlaceTags = _choices.PlaceTags,
+                PlaceHeatmap = _choices.PlaceHeatmap,
+                CategoryViews = _choices.CategoryViews,
+                Previous = previous,
+            };
             settings.Save(_doc);
+
+            // Plan output. Each part is caught on its own so a problem never undoes the results.
+            if (_choices.PlaceHeatmap)
+            {
+                regions = Try(sb, "Heatmap", () => HeatmapPlacer.Place(_doc, run, _choices.PlanViews, sb));
+            }
+
+            var tagViews = _choices.PlanViews.ToList();
+            if (_choices.CategoryViews)
+            {
+                tagViews.AddRange(Try(sb, "Category views", () => CategoryViews.Ensure(_doc, _choices.PlanViews, run, sb)) ?? []);
+            }
 
             if (_choices.PlaceTags)
             {
-                try
-                {
-                    tagsPlaced = TagPlacer.Place(_doc, analysedSpaces, _choices.PlanViews, sb);
-                }
-                catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
-                {
-                    sb.AppendLine($"⚠ Tags could not be placed: {ex.Message}");
-                }
+                tagsPlaced = Try(sb, "Tags", () => TagPlacer.Place(_doc, analysedSpaces, tagViews, sb));
             }
 
             t.Commit();
         }
 
-        sb.Insert(0, BuildSummary(run, tagsPlaced, missing, cleared));
+        sb.Insert(0, BuildSummary(run, tagsPlaced, regions, missing, cleared));
         return sb.ToString();
     }
 
-    private string BuildSummary(RunResult run, int tagsPlaced, int missing, int cleared)
+    private static T? Try<T>(StringBuilder log, string what, Func<T> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
+        {
+            log.AppendLine($"⚠ {what} failed: {ex.Message}");
+            return default;
+        }
+    }
+
+    private string BuildSummary(RunResult run, int tagsPlaced, int regions, int missing, int cleared)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Preset: {run.Preset} ({run.RadianceParameters}, grid {run.GridSpacing} m)   Engine: {run.Engine}   Weather: {run.WeatherFile}");
         sb.AppendLine($"Time: extraction {_extractionSeconds:0.0} s + analysis {run.TimingsSeconds.GetValueOrDefault("total"):0.0} s");
-        sb.AppendLine($"Results written to {run.Spaces.Count - missing} Spaces. Not analysed in scope (results cleared): {cleared}. Tags placed: {tagsPlaced}.");
+        sb.AppendLine($"Results written to {run.Spaces.Count - missing} Spaces. Not analysed in scope (results cleared): {cleared}. Tags placed: {tagsPlaced}. Heatmap regions: {regions}.");
         if (missing > 0)
         {
             sb.AppendLine($"⚠ {missing} Space(s) were deleted during the run.");

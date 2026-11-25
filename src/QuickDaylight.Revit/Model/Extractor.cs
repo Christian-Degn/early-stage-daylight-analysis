@@ -26,6 +26,12 @@ internal sealed record ExtractedSpace(
 {
     public int ExteriorGlazing { get; set; }
 
+    /// <summary>Glass area of the exterior glazing (m²).</summary>
+    public double GlassArea { get; set; }
+
+    /// <summary>Floor area of the outline used for the analysis (m²).</summary>
+    public double FloorArea => Floor?.Area ?? 0;
+
     public bool Enclosed => Floor is not null && Space.Area > 0;
 
     public bool Analysable => Enclosed && ExteriorGlazing > 0 && !UserExcluded;
@@ -37,7 +43,7 @@ internal sealed record ExtractedSpace(
 internal sealed record Extraction(JobDefinition Job, ModelCheckReport Report, List<ExtractedSpace> Spaces);
 
 /// <summary>A glazing element waiting to be assigned to a Space.</summary>
-internal sealed record GlazingProbe(long ElementId, string Label, string Category, Vector3 Centre, Vector3 Normal);
+internal sealed record GlazingProbe(long ElementId, string Label, string Category, Vector3 Centre, Vector3 Normal, double GlassArea);
 
 /// <summary>
 /// Builds the Revit-free analysis model (brief sections 4–5). The zones are the host's MEP Spaces with their own
@@ -210,6 +216,7 @@ internal sealed class Extractor
             {
                 case GlazingSide.Exterior:
                     byId[zone!.Id].ExteriorGlazing++;
+                    byId[zone.Id].GlassArea += probe.GlassArea;
                     break;
                 case GlazingSide.Interior:
                     interior++;
@@ -425,7 +432,7 @@ internal sealed class Extractor
         var centre = main is null
             ? points.Aggregate(Vector3.Zero, (sum, p) => sum + p) / points.Count
             : main.Outline.Aggregate(Vector3.Zero, (sum, p) => sum + p) / main.Outline.Count;
-        _probes.Add(new GlazingProbe(fi.Id.Value, label, key, centre, main?.Normal ?? facing));
+        _probes.Add(new GlazingProbe(fi.Id.Value, label, key, centre, main?.Normal ?? facing, window.GlassArea));
     }
 
     private void CheckGenericModels()

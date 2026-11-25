@@ -10,19 +10,19 @@ namespace QuickDaylight.Revit.Ui;
 /// <summary>A plan view the user can choose for tags.</summary>
 internal sealed record PlanViewChoice(string UniqueId, string Label, bool Checked);
 
-internal sealed record RunChoices(bool SelectedOnly, bool PlaceTags, List<string> PlanViews);
+internal sealed record RunChoices(bool SelectedOnly, bool PlaceTags, bool PlaceHeatmap, bool CategoryViews, List<string> PlanViews);
 
 /// <summary>Start dialog for Run (Live): scope, tags and plan views.</summary>
 internal static class RunDialog
 {
-    public static RunChoices? Show(UIApplication uiapp, string preset, int selectedCount, int allCount, bool placeTags, IReadOnlyList<PlanViewChoice> views)
+    public static RunChoices? Show(UIApplication uiapp, string preset, string defaultScopeLabel, int selectedCount, Model.ProjectSettings settings, IReadOnlyList<PlanViewChoice> views)
     {
-        var w = WindowHelper.Create(uiapp, $"Early Stage Daylight – Run ({preset})", 560, 600);
+        var w = WindowHelper.Create(uiapp, $"Early Stage Daylight – Run ({preset})", 560, 640);
         var root = new DockPanel { Margin = new Thickness(12) };
 
         var top = new StackPanel();
         top.Children.Add(new TextBlock { Text = "Spaces to analyse", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
-        var all = new RadioButton { Content = $"All analysable Spaces ({allCount})", IsChecked = selectedCount == 0, Margin = new Thickness(0, 2, 0, 2) };
+        var all = new RadioButton { Content = defaultScopeLabel, IsChecked = selectedCount == 0, Margin = new Thickness(0, 2, 0, 2) };
         var selected = new RadioButton
         {
             Content = $"Selected Spaces ({selectedCount})" + (selectedCount == 0 ? " – select Spaces or Space tags first" : ""),
@@ -32,8 +32,14 @@ internal static class RunDialog
         };
         top.Children.Add(all);
         top.Children.Add(selected);
-        var tags = new CheckBox { Content = "Place Space tags in these plan views:", IsChecked = placeTags, Margin = new Thickness(0, 14, 0, 4), FontWeight = FontWeights.SemiBold };
+        top.Children.Add(new TextBlock { Text = "Plan output", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4) });
+        var heatmap = new CheckBox { Content = "Heatmap (filled regions per colour band) with legend", IsChecked = settings.PlaceHeatmap, Margin = new Thickness(0, 2, 0, 2) };
+        var tags = new CheckBox { Content = "Space tags (sDA %)", IsChecked = settings.PlaceTags, Margin = new Thickness(0, 2, 0, 2) };
+        var category = new CheckBox { Content = "Category views (copies coloured Passed / Uncertain / Underperforming)", IsChecked = settings.CategoryViews, Margin = new Thickness(0, 2, 0, 2) };
+        top.Children.Add(heatmap);
         top.Children.Add(tags);
+        top.Children.Add(category);
+        top.Children.Add(new TextBlock { Text = "in these plan views:", Margin = new Thickness(0, 8, 0, 4) });
 
         var list = new StackPanel();
         var boxes = new List<(CheckBox Box, PlanViewChoice View)>();
@@ -45,9 +51,6 @@ internal static class RunDialog
         }
 
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(1) };
-        tags.Checked += (_, _) => scroll.IsEnabled = true;
-        tags.Unchecked += (_, _) => scroll.IsEnabled = false;
-        scroll.IsEnabled = placeTags;
 
         var run = WindowHelper.Button("Run", primary: true);
         var cancel = WindowHelper.Button("Cancel");
@@ -82,6 +85,8 @@ internal static class RunDialog
         return new RunChoices(
             selected.IsChecked == true,
             tags.IsChecked == true,
+            heatmap.IsChecked == true,
+            category.IsChecked == true,
             boxes.Where(b => b.Box.IsChecked == true).Select(b => b.View.UniqueId).ToList());
     }
 }

@@ -114,6 +114,8 @@ public abstract class RunCommandBase : IExternalCommand
         var runLevel = choices.Level is null ? "" : levels.First(l => l.UniqueId == choices.Level).Name;
         var writer = new ResultWriter(doc, choices, notAnalysed, extraction.Report.ExtractionSeconds, Preset.Name, levelNames, runLevel);
         writer.Event = ExternalEvent.Create(writer);
+        writer.BuildingFingerprint = ModelFingerprint.Building(extraction.Job);
+        writer.RoomFingerprints = extraction.Job.Spaces.ToDictionary(s => s.Id, ModelFingerprint.Room);
         _running = writer;
         writer.Start(uiapp, job);
         return Result.Succeeded;
@@ -203,6 +205,11 @@ internal sealed class ResultWriter : IExternalEventHandler
     }
 
     public ExternalEvent? Event { get; set; }
+
+    /// <summary>Fingerprints of the model the run is computed on, kept with the results in the local store.</summary>
+    public string BuildingFingerprint { get; set; } = "";
+
+    public Dictionary<string, string> RoomFingerprints { get; set; } = [];
 
     public string GetName() => "Early Stage Daylight: write results";
 
@@ -312,7 +319,11 @@ internal sealed class ResultWriter : IExternalEventHandler
                 GridSpacing = run.GridSpacing,
                 WeatherFile = run.WeatherFile,
                 Level = _runLevel,
-                Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, _levelNames.GetValueOrDefault(s.Id, ""))).ToList(),
+                Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, _levelNames.GetValueOrDefault(s.Id, "")) with
+                {
+                    BuildingFingerprint = BuildingFingerprint,
+                    RoomFingerprint = RoomFingerprints.GetValueOrDefault(s.Id, ""),
+                }).ToList(),
             };
             _changes = store.Save(stored, LocalStore.ModelInfo(_doc)).ToDictionary(c => c.Id);
         }

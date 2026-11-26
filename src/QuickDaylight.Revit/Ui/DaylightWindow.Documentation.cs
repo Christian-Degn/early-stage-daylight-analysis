@@ -27,10 +27,14 @@ internal sealed partial class DaylightWindow
             Theme.Row(Theme.Swatch(PlanView.CategoryColor("Underperforming")), Theme.Text("  Underperforming"))));
 
         // Write to the model: the only place the window changes the model.
-        var existing = _latest.Rooms.Values.Where(r => _doc.GetElement(r.Id) is not null).ToList();
+        var existing = _current.Values.Where(r => _doc.GetElement(r.Id) is not null).ToList();
         var settings = ProjectSettings.Load(_doc);
         p.Children.Add(Theme.Section("Write to the model"));
         p.Children.Add(Theme.Text($"Writes the latest result of {existing.Count} Spaces (all levels) to the Spaces: sDA, category, status, run date and template, and the point results for the heatmap."));
+        if (_stale.Count > 0)
+        {
+            p.Children.Add(Theme.Muted($"{_stale.Count} outdated result(s) (the model changed after they were computed) are not written. Run them again first."));
+        }
         var tags = new CheckBox { Content = "Space tags (sDA %)", IsChecked = settings.PlaceTags, Margin = new Thickness(0, 6, 0, 2) };
         var avf = new CheckBox { Content = "Heatmap (analysis display, fast)", IsChecked = settings.AvfHeatmap, Margin = new Thickness(0, 2, 0, 2) };
         var regions = new CheckBox { Content = "Heatmap as filled regions with legend (saved, for sheets; slower)", IsChecked = settings.FilledRegionHeatmap, Margin = new Thickness(0, 2, 0, 2) };

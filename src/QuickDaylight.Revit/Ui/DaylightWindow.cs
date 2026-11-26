@@ -68,6 +68,12 @@ internal sealed partial class DaylightWindow
     private List<LevelInfo> _levels = [];
     private string? _levelId;
     private LatestResults _latest = new();
+
+    /// <summary>Latest results computed on the model as it is now (shown); the others are outdated (hidden).</summary>
+    private Dictionary<string, StoredRoom> _current = [];
+    private HashSet<string> _stale = [];
+    private string _buildingFingerprint = "";
+    private Dictionary<string, string> _roomFingerprints = [];
     private List<StoredRun> _runs = [];
     private AnalysisSettings _settings;
     private WorkerProcess? _worker;
@@ -97,6 +103,7 @@ internal sealed partial class DaylightWindow
         _preview.Extracted += e =>
         {
             _extraction = e;
+            UpdateFingerprints();
             BuildLevels();
             RefreshPlan(fit: false);
         };
@@ -129,13 +136,16 @@ internal sealed partial class DaylightWindow
         };
         _window.Closed += (_, _) => _closed = true;
 
+        UpdateFingerprints();
         LoadStore();
         BuildLevels();
         var ui = _store.LoadSettings<UiState>("window");
         _levelId = _levels.FirstOrDefault(l => l.Id == ui.LevelId)?.Id ?? _levels.FirstOrDefault(l => l.Analysable > 0)?.Id ?? _levels.FirstOrDefault()?.Id;
         _preview.Load(extraction, resetCamera: true);
         RefreshPlan(fit: true);
-        Status(setupNote ?? $"{_extraction.Report.AnalysableCount} of {_extraction.Report.SpaceCount} Spaces can be analysed. Results are kept on this PC; they are written to the model only from the Documentation tab.");
+        Status(setupNote ?? (_stale.Count > 0
+            ? $"{_stale.Count} earlier result(s) are hidden: the model has changed since they were computed. Run again to see a heatmap."
+            : $"{_extraction.Report.AnalysableCount} of {_extraction.Report.SpaceCount} Spaces can be analysed. Results are kept on this PC; they are written to the model only from the Documentation tab."));
         SelectTab(ui.Tab is >= 0 and < 4 ? ui.Tab : 1);
     }
 
@@ -315,6 +325,24 @@ internal sealed partial class DaylightWindow
     {
         _latest = _store.LoadLatest();
         _runs = _store.Runs();
+        UpdateCurrent();
+    }
+
+    /// <summary>Fingerprints of the model as it is now (after every extraction or material change).</summary>
+    private void UpdateFingerprints()
+    {
+        _buildingFingerprint = ModelFingerprint.Building(_extraction.Job);
+        _roomFingerprints = _extraction.Job.Spaces.ToDictionary(s => s.Id, ModelFingerprint.Room);
+        UpdateCurrent();
+    }
+
+    /// <summary>Splits the latest results into current (shown) and outdated (computed on an earlier model).</summary>
+    private void UpdateCurrent()
+    {
+        _current = _latest.Rooms.Values
+            .Where(r => r.IsCurrent(_buildingFingerprint, _roomFingerprints.GetValueOrDefault(r.Id)))
+            .ToDictionary(r => r.Id);
+        _stale = _latest.Rooms.Keys.Where(id => !_current.ContainsKey(id)).ToHashSet();
     }
 
     private Dictionary<string, Level?> LevelOfSpace() =>
@@ -415,7 +443,7 @@ internal sealed partial class DaylightWindow
         var ids = data?.Rooms.Select(r => r.Id).ToHashSet() ?? [];
         _plan.Selected.RemoveWhere(id => !ids.Contains(id));
         _planTitle.Text = CurrentLevel?.Name ?? "";
-        _plan.Show(data, _latest.Rooms, fit);
+        _plan.Show(data, _current, _stale, fit);
     }
 
     private void SetLevel(string? levelId)
@@ -562,6 +590,7 @@ internal sealed partial class DaylightWindow
         }
 
         _preview.Load(_extraction, resetCamera: false);
+        UpdateFingerprints();
         BuildLevels();
         RefreshPlan(fit: false);
         RefreshPanel();

@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-26: Outdated results are hidden
+
+- **User:** showing an old heatmap after the model has changed is risky. This replaces the plan's "results from an earlier run are still shown, marked".
+- Every result in the local store now keeps two **fingerprints** (`ModelFingerprint`, Core; SHA-256 of coordinates rounded to 1 mm): the *building* (all surfaces of the analysis model with their materials, and north) and the *room* (floor outline and level, usage, merge group). When the window opens, after Reload / Create-Sync and after every material edit, the current model is fingerprinted and a result counts only if both match.
+- **Outdated results** are not drawn (no heatmap, light grey fill, label "model changed"), are listed as "Outdated (model changed)" with a Select button to re-run them, show their old value in brackets in the Results table, and are **not written to the model**. The status bar says how many are hidden when the window opens.
+- Strict on purpose: any change to the analysis model (a window anywhere, a material, north) makes all results outdated, because it can change the light in any room. Changes in the VENT model that are not part of the analysis model (ducts, tags, parameters) do not. Results from before this version have no fingerprints and count as outdated.
+- Test round 2026-11-26 (window): all four tabs worked; the second Documentation run of the ground floor was on average 10 points above the first with the same settings, after a material edit on the Model tab – the case this guards against.
+
 ## 2026-11-26: PLAN-UI step 2 – the Dagslys window
 
 - **One button "Dagslys"** (plus About) opens one modal window. The earlier buttons stay in a **"Classic tools"** pull-down until the window has been tested on real projects (then they can go).

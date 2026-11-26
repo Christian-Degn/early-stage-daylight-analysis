@@ -45,6 +45,19 @@ public sealed record StoredRoom
     /// <summary>Template the result was made with ("Early stage", "Documentation", or the old preset name).</summary>
     public string Template { get; init; } = "";
 
+    /// <summary><see cref="ModelFingerprint.Building"/> of the model the result was computed on ("" for older results).</summary>
+    public string BuildingFingerprint { get; init; } = "";
+
+    /// <summary><see cref="ModelFingerprint.Room"/> of the room when the result was computed ("" for older results).</summary>
+    public string RoomFingerprint { get; init; } = "";
+
+    /// <summary>
+    /// True when the result was computed on the model as it is now. Results without fingerprints (made before
+    /// fingerprints were kept) count as outdated: showing an old heatmap for a changed model is the bigger risk.
+    /// </summary>
+    public bool IsCurrent(string building, string? room) =>
+        BuildingFingerprint.Length > 0 && BuildingFingerprint == building && room is not null && RoomFingerprint == room;
+
     /// <summary>The result as a Worker result again (points rebuilt from the stored cells), e.g. to write it to the model.</summary>
     public SpaceResult ToSpaceResult()
     {

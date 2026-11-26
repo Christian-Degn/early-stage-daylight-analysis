@@ -17,6 +17,8 @@ namespace QuickDaylight.Revit.Ui;
 
 internal sealed partial class DaylightWindow
 {
+    private const string Outdated = "Outdated";
+
     private static readonly string[] Categories = [nameof(DaylightCategory.Passed), nameof(DaylightCategory.Uncertain), nameof(DaylightCategory.Underperforming)];
 
     private UIElement AnalysisPanel()
@@ -40,12 +42,18 @@ internal sealed partial class DaylightWindow
         p.Children.Add(Theme.Row(all, none));
 
         p.Children.Add(Theme.Section("Results on this level"));
-        foreach (var category in Categories.Append(""))
+        foreach (var category in Categories.Append("").Append(Outdated))
         {
             var ids = rooms.Where(r => r.Analysable && (category.Length == 0
-                    ? !_latest.Rooms.ContainsKey(r.Id)
-                    : _latest.Rooms.TryGetValue(r.Id, out var x) && x.Category == category))
+                    ? !_current.ContainsKey(r.Id) && !_stale.Contains(r.Id)
+                    : category == Outdated ? _stale.Contains(r.Id)
+                    : _current.TryGetValue(r.Id, out var x) && x.Category == category))
                 .Select(r => r.Id).ToList();
+            if (category == Outdated && ids.Count == 0)
+            {
+                continue;
+            }
+
             var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
             var select = Theme.Secondary("Select");
             select.Padding = new Thickness(8, 1, 8, 1);
@@ -54,7 +62,8 @@ internal sealed partial class DaylightWindow
             select.Click += (_, _) => _plan.SetSelection(ids, Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
             DockPanel.SetDock(select, Dock.Right);
             row.Children.Add(select);
-            var label = Theme.Row(Theme.Swatch(PlanView.CategoryColor(category.Length == 0 ? null : category)), Theme.Text($"{(category.Length == 0 ? "Not run yet" : category)}: {ids.Count}"));
+            var swatch = category == Outdated ? Theme.Swatch(PlanView.OutdatedColor) : Theme.Swatch(PlanView.CategoryColor(category.Length == 0 ? null : category));
+            var label = Theme.Row(swatch, Theme.Text($"{(category.Length == 0 ? "Not run yet" : category == Outdated ? "Outdated (model changed)" : category)}: {ids.Count}"));
             label.Margin = new Thickness(0);
             row.Children.Add(label);
             p.Children.Add(row);
@@ -93,7 +102,12 @@ internal sealed partial class DaylightWindow
             return $"{room.Label}: not analysed ({room.Reason}).";
         }
 
-        if (!_latest.Rooms.TryGetValue(room.Id, out var r))
+        if (_latest.Rooms.TryGetValue(room.Id, out var old) && _stale.Contains(room.Id))
+        {
+            return $"{room.Label}: the result of {old.Result.Started.LocalDateTime:dd-MM-yyyy HH:mm} ({old.SdaPercent} %) is outdated – the model has changed since. Run again.";
+        }
+
+        if (!_current.TryGetValue(room.Id, out var r))
         {
             return $"{room.Label}: not run yet.";
         }
@@ -238,6 +252,8 @@ internal sealed partial class DaylightWindow
         });
         var template = _settings.Label;
         var levelOf = LevelOfSpace();
+        var building = _buildingFingerprint; // the model the run is computed on
+        var roomPrints = _roomFingerprints;
 
         _worker = new WorkerProcess();
         _worker.Progress += (f, text) => _window.Dispatcher.BeginInvoke(() =>
@@ -273,7 +289,12 @@ internal sealed partial class DaylightWindow
                 WeatherFile = run.WeatherFile,
                 Level = levelName,
                 Template = template,
-                Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, levelOf.GetValueOrDefault(s.Id)?.Name ?? "") with { Template = template }).ToList(),
+                Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, levelOf.GetValueOrDefault(s.Id)?.Name ?? "") with
+                {
+                    Template = template,
+                    BuildingFingerprint = building,
+                    RoomFingerprint = roomPrints.GetValueOrDefault(s.Id, ""),
+                }).ToList(),
             };
             var changes = _store.Save(stored, LocalStore.ModelInfo(_doc));
             WriteRunReport(folder, stored, changes);

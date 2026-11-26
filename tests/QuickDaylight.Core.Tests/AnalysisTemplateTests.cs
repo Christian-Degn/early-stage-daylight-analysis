@@ -34,3 +34,34 @@ public class AnalysisTemplateTests
         Assert.Same(AnalysisTemplate.Documentation, AnalysisTemplate.Get("documentation"));
     }
 }
+
+public class ModelFingerprintTests
+{
+    private static JobDefinition Job(double x, string material = "r500", double north = 0) => new()
+    {
+        NorthAngleDegrees = north,
+        Surfaces = [new SurfaceDefinition("w", material, [[0, 0, 0], [x, 0, 0], [x, 0, 3]]), new SurfaceDefinition("f", "r200", [[0, 0, 0], [4, 0, 0], [4, 4, 0]])],
+    };
+
+    [Fact]
+    public void Building_fingerprint_ignores_order_and_sub_millimetre_noise_but_sees_changes()
+    {
+        var a = ModelFingerprint.Building(Job(4));
+        Assert.Equal(a, ModelFingerprint.Building(Job(4.0002)));
+        Assert.Equal(a, ModelFingerprint.Building(Job(4) with { Surfaces = Job(4).Surfaces.AsEnumerable().Reverse().ToList() }));
+        Assert.NotEqual(a, ModelFingerprint.Building(Job(4.1)));
+        Assert.NotEqual(a, ModelFingerprint.Building(Job(4, "r350")));
+        Assert.NotEqual(a, ModelFingerprint.Building(Job(4, north: 10)));
+    }
+
+    [Fact]
+    public void Room_fingerprint_sees_outline_usage_and_group()
+    {
+        var s = new SpaceDefinition("id", "R", [[0, 0], [4, 0], [4, 4], [0, 4]], 0);
+        var f = ModelFingerprint.Room(s);
+        Assert.Equal(f, ModelFingerprint.Room(s with { Name = "Renamed" }));
+        Assert.NotEqual(f, ModelFingerprint.Room(s with { Floor = [[0, 0], [5, 0], [5, 4], [0, 4]] }));
+        Assert.NotEqual(f, ModelFingerprint.Room(s with { Usage = QuickDaylight.Core.Analysis.SpaceUsage.Arbejdsrum }));
+        Assert.NotEqual(f, ModelFingerprint.Room(s with { Group = "g1" }));
+    }
+}

@@ -41,7 +41,24 @@ internal sealed partial class DaylightWindow
             {
                 var level = levelOf[s.Space.UniqueId];
                 var room = $"{SpaceParameters.Number(s.Space)} {SpaceParameters.Name(s.Space)}".Trim();
-                if (!_latest.Rooms.TryGetValue(s.Space.UniqueId, out var r))
+                if (_stale.Contains(s.Space.UniqueId) && _latest.Rooms.TryGetValue(s.Space.UniqueId, out var old))
+                {
+                    return new ResultRow
+                    {
+                        Id = s.Space.UniqueId,
+                        LevelId = level?.UniqueId ?? "",
+                        Level = level?.Name ?? old.Level,
+                        Room = room,
+                        Sda = $"({old.SdaPercent} %)",
+                        SortSda = -1,
+                        Category = "Outdated – model changed",
+                        Template = TemplateOf(old),
+                        Date = old.Result.Started.LocalDateTime.ToString("dd-MM-yyyy HH:mm"),
+                        Run = runNames.GetValueOrDefault(old.RunId) ?? "",
+                    };
+                }
+
+                if (!_current.TryGetValue(s.Space.UniqueId, out var r))
                 {
                     return new ResultRow
                     {
@@ -138,21 +155,22 @@ internal sealed partial class DaylightWindow
         var levelOf = LevelOfSpace();
         foreach (var level in _levels)
         {
-            var results = _extraction.Spaces.Where(s => levelOf[s.Space.UniqueId]?.UniqueId == level.Id && _latest.Rooms.ContainsKey(s.Space.UniqueId))
-                .Select(s => _latest.Rooms[s.Space.UniqueId]).ToList();
-            if (results.Count == 0 && level.Analysable == 0)
+            var results = _extraction.Spaces.Where(s => levelOf[s.Space.UniqueId]?.UniqueId == level.Id && _current.ContainsKey(s.Space.UniqueId))
+                .Select(s => _current[s.Space.UniqueId]).ToList();
+            var outdated = _extraction.Spaces.Count(s => levelOf[s.Space.UniqueId]?.UniqueId == level.Id && _stale.Contains(s.Space.UniqueId));
+            if (results.Count == 0 && outdated == 0 && level.Analysable == 0)
             {
                 continue;
             }
 
             p.Children.Add(Theme.Text(level.Name, bold: true));
-            p.Children.Add(Theme.Muted(results.Count == 0
-                ? $"{level.Analysable} analysable Spaces, not run yet."
+            p.Children.Add(Theme.Muted((outdated > 0 ? $"{outdated} result(s) outdated (model changed). " : "") + (results.Count == 0
+                ? $"{level.Analysable} analysable Spaces, no current results."
                 : $"{results.Count} of {level.Analysable} analysed: {results.Count(r => r.Category == "Passed")} Passed, {results.Count(r => r.Category == "Uncertain")} Uncertain, " +
-                  $"{results.Count(r => r.Category == "Underperforming")} Underperforming. Latest {results.Max(r => r.Result.Started).LocalDateTime:dd-MM-yyyy HH:mm}."));
+                  $"{results.Count(r => r.Category == "Underperforming")} Underperforming. Latest {results.Max(r => r.Result.Started).LocalDateTime:dd-MM-yyyy HH:mm}.")));
         }
 
-        p.Children.Add(Theme.Muted($"Each Space shows its latest result, so a level can mix runs (see the Run column). Changes of {RoomChange.NoiseTolerance} points or less are marked ≈ unchanged."));
+        p.Children.Add(Theme.Muted($"Each Space shows its latest result, so a level can mix runs (see the Run column). A result computed before the model changed (geometry, materials, north or the Space itself) is outdated and not shown in the plan. Changes of {RoomChange.NoiseTolerance} points or less are marked ≈ unchanged."));
 
         // Run history.
         p.Children.Add(Theme.Section("Run history"));

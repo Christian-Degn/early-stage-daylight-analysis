@@ -64,6 +64,10 @@ internal sealed class PlanView : FrameworkElement
 
     private PlanData? _data;
     private IReadOnlyDictionary<string, StoredRoom> _results = new Dictionary<string, StoredRoom>();
+    private IReadOnlySet<string> _stale = new HashSet<string>();
+
+    /// <summary>Fill of a room whose result is outdated (the model changed after it was computed).</summary>
+    public static readonly WColor OutdatedColor = WColor.FromRgb(214, 220, 226);
     private readonly List<(Brush Brush, Geometry Geometry)> _cells = [];
     private double _scale = 10;
     private Vector _offset;
@@ -95,11 +99,14 @@ internal sealed class PlanView : FrameworkElement
 
     public PlanData? Data => _data;
 
-    public void Show(PlanData? data, IReadOnlyDictionary<string, StoredRoom> results, bool fit)
+    /// <param name="results">Results computed on the model as it is now (drawn).</param>
+    /// <param name="stale">Rooms whose result is outdated: drawn without heatmap, marked "model changed".</param>
+    public void Show(PlanData? data, IReadOnlyDictionary<string, StoredRoom> results, IReadOnlySet<string> stale, bool fit)
     {
         var levelChanged = data?.LevelId != _data?.LevelId;
         _data = data;
         _results = results;
+        _stale = stale;
         BuildCells();
         if (fit || levelChanged)
         {
@@ -226,6 +233,7 @@ internal sealed class PlanView : FrameworkElement
         foreach (var room in _data.Rooms)
         {
             var fill = !room.Analysable ? NotAnalysedFill
+                : _stale.Contains(room.Id) ? Theme.Brush(OutdatedColor)
                 : Mode == PlanMode.Category && _results.TryGetValue(room.Id, out var r) ? Theme.Brush(CategoryColor(r.Category))
                 : Mode == PlanMode.Category ? Theme.Brush(CategoryColor(null))
                 : RoomFill;
@@ -318,7 +326,7 @@ internal sealed class PlanView : FrameworkElement
         }
         else
         {
-            value = room.Analysable ? "–" : "";
+            value = !room.Analysable ? "" : _stale.Contains(room.Id) ? "model changed" : "–";
         }
 
         var sda = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Label, size + 2, Theme.Brush(Theme.DarkSlate), 1.0);
@@ -534,7 +542,9 @@ internal sealed class PlanView : FrameworkElement
             return $"{room.Label}: sDA {r.SdaPercent} % ({r.Category}) · {r.Result.Started.LocalDateTime:dd-MM-yyyy HH:mm} · {(r.Template.Length > 0 ? r.Template : r.Result.Preset)}";
         }
 
-        return room.Analysable ? $"{room.Label}: not run yet" : $"{room.Label}: not analysed ({room.Reason})";
+        return !room.Analysable ? $"{room.Label}: not analysed ({room.Reason})"
+            : _stale.Contains(room.Id) ? $"{room.Label}: result outdated – the model changed after it was computed. Run again."
+            : $"{room.Label}: not run yet";
     }
 
     private static T Freeze<T>(T f)

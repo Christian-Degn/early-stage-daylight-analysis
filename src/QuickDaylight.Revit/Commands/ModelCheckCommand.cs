@@ -42,6 +42,7 @@ internal static class ExtractionCommand
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "QuickDaylight", "diagnostics", $"{DateTime.Now:yyyyMMdd-HHmmss}_{name}");
         Directory.CreateDirectory(folder);
+        QuickDaylight.Radiance.RunStore.Prune(Path.GetDirectoryName(folder)!, 10, [folder], removeWorkingFiles: false);
         File.WriteAllText(Path.Combine(folder, "job.json"), JsonSerializer.Serialize(extraction.Job, Json.Options));
         File.WriteAllText(Path.Combine(folder, "modelcheck.json"), JsonSerializer.Serialize(extraction.Report, Json.Options));
         File.WriteAllText(Path.Combine(folder, "modelcheck.txt"), extraction.Report.ToText(int.MaxValue));

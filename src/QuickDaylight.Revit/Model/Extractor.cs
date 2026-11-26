@@ -42,7 +42,8 @@ internal sealed record ExtractedSpace(
 
 /// <summary>Everything Model check, Diagnostics and Run need from one extraction.</summary>
 /// <param name="Sources">Where each surface of <see cref="Job"/> came from (same order), for the preview.</param>
-internal sealed record Extraction(JobDefinition Job, ModelCheckReport Report, List<ExtractedSpace> Spaces, List<SurfaceSource> Sources);
+/// <param name="SpaceOfSurface">For glass surfaces: UniqueId of the Space the window is exterior glazing for (else null).</param>
+internal sealed record Extraction(JobDefinition Job, ModelCheckReport Report, List<ExtractedSpace> Spaces, List<SurfaceSource> Sources, List<string?> SpaceOfSurface);
 
 /// <summary>A glazing element waiting to be assigned to a Space.</summary>
 internal sealed record GlazingProbe(long ElementId, string Label, string Category, Vector3 Centre, Vector3 Normal, double GlassArea);
@@ -63,6 +64,7 @@ internal sealed class Extractor
     private readonly Dictionary<long, List<int>> _glassSurfaces = [];
     private readonly Dictionary<long, string> _exteriorSpaceOf = [];
     private readonly OverrideSet _overrides;
+    private int _invalidOutlines;
     private readonly List<GlazingProbe> _probes = [];
     private readonly Dictionary<long, bool> _isGlassMaterial = [];
 
@@ -134,8 +136,22 @@ internal sealed class Extractor
             Spaces = spaces.Where(s => s.Analysable).Select(ToSpaceDefinition).ToList(),
         };
 
+        if (_invalidOutlines > 0)
+        {
+            _report.Add(IssueSeverity.Info, IssueCode.Other, $"{_invalidOutlines} face outline(s) were not valid polygons and were triangulated instead.");
+        }
+
         _report.ExtractionSeconds = clock.Elapsed.TotalSeconds;
-        return new Extraction(job, _report, spaces, _sources);
+        var spaceOfSurface = new string?[_surfaces.Count];
+        foreach (var (elementId, indices) in _glassSurfaces)
+        {
+            if (_exteriorSpaceOf.TryGetValue(elementId, out var uid))
+            {
+                indices.ForEach(i => spaceOfSurface[i] = uid);
+            }
+        }
+
+        return new Extraction(job, _report, spaces, _sources, [.. spaceOfSurface]);
     }
 
     private List<ExtractedSpace> ReadSpaces()
@@ -572,23 +588,36 @@ internal sealed class Extractor
     /// <summary>A planar face with one loop becomes one polygon; anything else is triangulated.</summary>
     private IEnumerable<(List<Vector3> Points, Vector3 Normal)> Polygons(Face face)
     {
-        if (face is PlanarFace pf && pf.EdgeLoops.Size == 1)
+        // Edge.Tessellate follows each edge's own direction, which is not always the loop direction; reading the
+        // edges that way collapsed or misshaped ~20 % of the Vejlsøvej wall faces. CurveLoops are oriented head-to-tail.
+        if (face is PlanarFace pf && pf.EdgeLoops.Size == 1 && pf.GetEdgesAsCurveLoops() is { Count: 1 } loops)
         {
             var pts = new List<Vector3>();
-            foreach (Edge edge in pf.EdgeLoops.get_Item(0))
+            foreach (var curve in loops[0])
             {
-                var tess = edge.Tessellate();
+                var tess = curve.Tessellate();
                 for (var i = 0; i < tess.Count - 1; i++)
                 {
-                    pts.Add(RevitConvert.V(_link.Transform.OfPoint(tess[i])));
+                    var p = RevitConvert.V(_link.Transform.OfPoint(tess[i]));
+                    if (pts.Count == 0 || Vector3.DistanceSquared(pts[^1], p) > 1e-8f)
+                    {
+                        pts.Add(p);
+                    }
                 }
             }
 
-            if (pts.Count >= 3)
+            if (pts.Count >= 3 && Vector3.DistanceSquared(pts[0], pts[^1]) <= 1e-8f)
+            {
+                pts.RemoveAt(pts.Count - 1);
+            }
+
+            if (PolygonCheck.IsValid(pts))
             {
                 yield return (pts, RevitConvert.V(_link.Transform.OfVector(pf.FaceNormal)));
                 yield break;
             }
+
+            _invalidOutlines++; // fall back to Revit's triangulation of the face
         }
 
         var mesh = face.Triangulate();

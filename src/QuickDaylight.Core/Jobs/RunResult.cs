@@ -24,7 +24,10 @@ public sealed record RunResult
     /// <summary>Wall-clock seconds per stage.</summary>
     public required Dictionary<string, double> TimingsSeconds { get; init; }
 
-    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Json.Options));
+    private static readonly JsonSerializerOptions Compact = new(Json.Options) { WriteIndented = false };
+
+    /// <summary>Saves compact JSON (no indentation) to keep run folders small.</summary>
+    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Compact));
 
     public static RunResult Load(string path) =>
         JsonSerializer.Deserialize<RunResult>(File.ReadAllText(path), Json.Options)

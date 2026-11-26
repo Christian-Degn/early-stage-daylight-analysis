@@ -35,13 +35,14 @@ internal sealed class PreviewWindow
 {
     private enum ShowMode
     {
+        Plain,
         Reflectance,
         GlassLt,
         SpaceCategory,
         SpaceUsage,
     }
 
-    private static readonly string[] ShowLabels = ["Model – reflectance", "Model – glass LT", "Spaces – category", "Spaces – usage"];
+    private static readonly string[] ShowLabels = ["Model", "Model – reflectance", "Model – glass LT", "Spaces – category (boxes)", "Spaces – usage (boxes)"];
 
     private static readonly (string Label, Func<SurfaceSource, bool> Match)[] Filters =
     [
@@ -173,13 +174,18 @@ internal sealed class PreviewWindow
         resetNorth.Click += (_, _) => SaveOverrides(o => o with { NorthAngleDegrees = null }, "reset north");
         panel.Children.Add(Row(new TextBlock { Text = "Override (° ccw): ", VerticalAlignment = VerticalAlignment.Center }, northBox, setNorth, resetNorth));
 
-        panel.Children.Add(Header("Model"));
-        panel.Children.Add(_stats);
         var reload = WindowHelper.Button("Reload from Revit");
         var fit = WindowHelper.Button("Fit view");
         reload.Click += (_, _) => Reload(resetCamera: false);
         fit.Click += (_, _) => FitCamera();
         panel.Children.Add(Row(reload, fit));
+        panel.Children.Add(new Expander
+        {
+            Header = new TextBlock { Text = "Model statistics", FontWeight = FontWeights.SemiBold },
+            Content = _stats,
+            IsExpanded = false,
+            Margin = new Thickness(0, 10, 0, 0),
+        });
         panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance. " + QuickDaylight.Core.Disclaimer.Text, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
 
         var side = new ScrollViewer { Content = panel, Width = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.White };
@@ -303,6 +309,14 @@ internal sealed class PreviewWindow
             bool pickable;
             switch (Mode)
             {
+                case ShowMode.Plain when !glass:
+                    material = Solid(WColor.FromRgb(214, 214, 210));
+                    pickable = true;
+                    break;
+                case ShowMode.Plain:
+                    material = Ghost(WColor.FromArgb(120, 110, 165, 235));
+                    pickable = true;
+                    break;
                 case ShowMode.Reflectance when !glass:
                     material = Solid(Ramp(value ?? 0.5, 0, 1));
                     pickable = true;
@@ -319,15 +333,8 @@ internal sealed class PreviewWindow
                     material = Ghost(WColor.FromArgb(28, 150, 150, 150));
                     pickable = false;
                     break;
-                default: // Spaces modes: glass only, faint, for orientation
-                    if (!glass)
-                    {
-                        continue;
-                    }
-
-                    material = Ghost(WColor.FromArgb(60, 120, 170, 255));
-                    pickable = false;
-                    break;
+                default: // Spaces modes: glass drawn separately (assigned / not assigned to a Space)
+                    continue;
             }
 
             var mesh = new MeshGeometry3D();
@@ -355,20 +362,55 @@ internal sealed class PreviewWindow
 
         if (SpacesMode)
         {
+            // Spaces as boxes: solid floor, see-through walls and top, so the windows of each Space are visible.
             foreach (var byColor in _extraction.Spaces.Where(s => s.Floor is not null).GroupBy(SpaceColor))
             {
-                var mesh = new MeshGeometry3D();
-                var owners = new List<ExtractedSpace>();
+                var floor = new MeshGeometry3D();
+                var shell = new MeshGeometry3D();
+                var floorOwners = new List<ExtractedSpace>();
+                var shellOwners = new List<ExtractedSpace>();
                 foreach (var s in byColor)
                 {
-                    var before = mesh.Positions.Count / 3;
-                    AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)s.FloorZ + 0.02f)).ToList(), null, 0);
-                    owners.AddRange(Enumerable.Repeat(s, (mesh.Positions.Count / 3) - before));
+                    var z0 = (float)s.FloorZ + 0.02f;
+                    var z1 = (float)(s.FloorZ + BoxHeight(s));
+                    var outline = s.Floor!.Vertices;
+                    var before = floor.Positions.Count / 3;
+                    AddPolygon(floor, outline.Select(p => new Vector3((float)p.X, (float)p.Y, z0)).ToList(), null, 0);
+                    floorOwners.AddRange(Enumerable.Repeat(s, (floor.Positions.Count / 3) - before));
+
+                    before = shell.Positions.Count / 3;
+                    AddPolygon(shell, outline.Select(p => new Vector3((float)p.X, (float)p.Y, z1)).ToList(), null, 0);
+                    for (var i = 0; i < outline.Count; i++)
+                    {
+                        var a = outline[i];
+                        var b = outline[(i + 1) % outline.Count];
+                        AddPolygon(shell, [new((float)a.X, (float)a.Y, z0), new((float)b.X, (float)b.Y, z0), new((float)b.X, (float)b.Y, z1), new((float)a.X, (float)a.Y, z1)], null, 0);
+                    }
+
+                    shellOwners.AddRange(Enumerable.Repeat(s, (shell.Positions.Count / 3) - before));
                 }
 
-                _spaceOfTriangle[mesh] = owners;
-                group.Children.Add(new GeometryModel3D(mesh, Solid(byColor.Key)) { BackMaterial = Solid(byColor.Key) });
+                _spaceOfTriangle[floor] = floorOwners;
+                _spaceOfTriangle[shell] = shellOwners;
+                group.Children.Add(new GeometryModel3D(floor, Solid(byColor.Key)) { BackMaterial = Solid(byColor.Key) });
+                var see = Ghost(WColor.FromArgb(70, byColor.Key.R, byColor.Key.G, byColor.Key.B));
+                transparent.Add(new GeometryModel3D(shell, see) { BackMaterial = see });
             }
+
+            // Windows: blue where they count as exterior glazing for a Space, faint grey where they do not.
+            var assigned = new MeshGeometry3D();
+            var unassigned = new MeshGeometry3D();
+            for (var i = 0; i < surfaces.Count; i++)
+            {
+                if (sources[i].IsGlass)
+                {
+                    AddPolygon(_extraction.SpaceOfSurface[i] is null ? unassigned : assigned, Vertices(i), null, 0);
+                }
+            }
+
+            group.Children.Add(new GeometryModel3D(assigned, Solid(WColor.FromRgb(40, 110, 230))) { BackMaterial = Solid(WColor.FromRgb(40, 110, 230)) });
+            var faint = Ghost(WColor.FromArgb(50, 140, 140, 140));
+            transparent.Add(new GeometryModel3D(unassigned, faint) { BackMaterial = faint });
         }
 
         // Transparent last, so what is behind them is drawn first.
@@ -402,6 +444,19 @@ internal sealed class PreviewWindow
             }
 
             _legend.Children.Add(row);
+        }
+
+        if (Mode == ShowMode.Plain)
+        {
+            Entry(WColor.FromRgb(214, 214, 210), "Opaque surfaces", null);
+            Entry(WColor.FromRgb(150, 190, 240), "Glass", null);
+            return;
+        }
+
+        if (SpacesMode)
+        {
+            Entry(WColor.FromRgb(40, 110, 230), "Window counted for a Space", null);
+            Entry(WColor.FromRgb(200, 200, 200), "Window not counted (interior / no Space)", null);
         }
 
         if (Mode is ShowMode.Reflectance or ShowMode.GlassLt)
@@ -460,6 +515,9 @@ internal sealed class PreviewWindow
             triangleOwner?.Add(owner);
         }
     }
+
+    /// <summary>Box height: up to the next level minus a slab allowance, at least 2.2 m.</summary>
+    private static double BoxHeight(ExtractedSpace s) => Math.Clamp(s.TopZ - s.FloorZ - 0.3, 2.2, 8);
 
     private static DiffuseMaterial Solid(WColor c) => new(new SolidColorBrush(c));
 
@@ -645,7 +703,7 @@ internal sealed class PreviewWindow
         var s = _extraction.Sources[surface];
         return Mode switch
         {
-            ShowMode.Reflectance => FilterMatch(s),
+            ShowMode.Plain or ShowMode.Reflectance => FilterMatch(s),
             ShowMode.GlassLt => s.IsGlass && FilterMatch(s),
             _ => false,
         };
@@ -797,6 +855,7 @@ internal sealed class PreviewWindow
             foreach (var s in _extraction.Spaces.Where(s => s.Floor is not null && _selectedSpaces.Contains(s.Space.UniqueId)))
             {
                 AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)s.FloorZ + 0.06f)).ToList(), null, 0);
+                AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)(s.FloorZ + BoxHeight(s)) + 0.01f)).ToList(), null, 0);
             }
         }
         else if (_selectedElements.Count > 0)
@@ -916,31 +975,38 @@ internal sealed class PreviewWindow
         }
 
         _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
+        _selectionPanel.Children.Add(new TextBlock { Text = "Changes apply at once (pick a value, or type and press Enter).", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap });
 
-        // Glass.
+        // Glass: choose who it applies to, then pick a type or type an LT.
         if (glassIdx.Count > 0)
         {
             var windows = glassIdx.Select(i => _extraction.Sources[i].ElementUid).Distinct().ToList();
             var windowFamilies = glassIdx.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
             _selectionPanel.Children.Add(Header("Glass"));
-            var type = new ComboBox { ItemsSource = Glass.Types.Select(t => $"{t.Name} (LT {t.Lt:0.00})").ToList(), Width = 200 };
-            var lt = new TextBox { Width = 60, Text = (Value(glassIdx[0], true) ?? Glass.Default.Lt).ToString("0.00", CultureInfo.InvariantCulture) };
-            type.SelectionChanged += (_, _) => lt.Text = Glass.Types[type.SelectedIndex].Lt.ToString("0.00", CultureInfo.InvariantCulture);
             var scope = new ComboBox { ItemsSource = new[] { $"Selected windows ({windows.Count})", $"Their family types ({windowFamilies.Count})" }, SelectedIndex = 0, Width = 300 };
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Type: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, type));
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "LT: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, lt));
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
-            var apply = WindowHelper.Button("Apply", primary: true);
-            var reset = WindowHelper.Button("Reset");
-            apply.Click += (_, _) =>
+            var current = Value(glassIdx[0], true) ?? Glass.Default.Lt;
+            var type = new ComboBox { ItemsSource = Glass.Types.Select(t => $"{t.Name} (LT {t.Lt:0.00})").ToList(), Width = 200, SelectedIndex = Glass.Types.ToList().FindIndex(t => Math.Abs(t.Lt - current) < 0.0005) };
+            var lt = new TextBox { Width = 60, Text = current.ToString("0.00", CultureInfo.InvariantCulture) };
+            void ApplyGlass(double v) => SaveOverrides(o => SetAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, v, o), "glass LT", reextract: false);
+            type.SelectionChanged += (_, _) =>
             {
-                if (TryValue(lt.Text, 0.01, 1, out var v))
+                if (type.SelectedIndex >= 0)
                 {
-                    SaveOverrides(o => SetAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, v, o), "glass LT");
+                    ApplyGlass(Glass.Types[type.SelectedIndex].Lt);
                 }
             };
-            reset.Click += (_, _) => SaveOverrides(o => RemoveAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, o), "reset glass LT");
-            _selectionPanel.Children.Add(Row(apply, reset));
+            OnCommit(lt, text =>
+            {
+                if (TryValue(text, 0.01, 1, out var v))
+                {
+                    ApplyGlass(v);
+                }
+            });
+            var reset = WindowHelper.Button("Reset to default");
+            reset.Click += (_, _) => SaveOverrides(o => RemoveAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, o), "reset glass LT", reextract: false);
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Type: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, type));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "LT: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, lt, reset));
         }
 
         // Reflectance.
@@ -963,37 +1029,34 @@ internal sealed class PreviewWindow
 
             scopes.Add(($"All surfaces of type {string.Join(", ", surfaceTypes)}", o => o.SurfaceType, surfaceTypes));
             _selectionPanel.Children.Add(Header("Reflectance"));
-            var value = new TextBox { Width = 60, Text = (Value(opaqueIdx[0], false) ?? 0.5).ToString("0.00", CultureInfo.InvariantCulture) };
             var scope = new ComboBox { ItemsSource = scopes.Select(s => s.Label).ToList(), SelectedIndex = 0, Width = 300 };
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Value (0–1): ", VerticalAlignment = VerticalAlignment.Center }, value));
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
-            var apply = WindowHelper.Button("Apply", primary: true);
-            var reset = WindowHelper.Button("Reset");
-            apply.Click += (_, _) =>
+            var value = new TextBox { Width = 60, Text = (Value(opaqueIdx[0], false) ?? 0.5).ToString("0.00", CultureInfo.InvariantCulture) };
+            OnCommit(value, text =>
             {
-                if (TryValue(value.Text, 0, 1, out var v))
+                if (TryValue(text, 0, 1, out var v))
                 {
                     var s = scopes[scope.SelectedIndex];
-                    SaveOverrides(o => SetAll(s.Map(o), s.Keys, v, o), "reflectance");
+                    SaveOverrides(o => SetAll(s.Map(o), s.Keys, v, o), "reflectance", reextract: false);
                 }
-            };
+            });
+            var reset = WindowHelper.Button("Reset to default");
             reset.Click += (_, _) =>
             {
                 var s = scopes[scope.SelectedIndex];
-                SaveOverrides(o => RemoveAll(s.Map(o), s.Keys, o), "reset reflectance");
+                SaveOverrides(o => RemoveAll(s.Map(o), s.Keys, o), "reset reflectance", reextract: false);
             };
-            _selectionPanel.Children.Add(Row(apply, reset));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Value (0–1): ", VerticalAlignment = VerticalAlignment.Center }, value, reset));
         }
 
-        // Simplification of the family types.
+        // Simplification of the family types (re-reads the model, ≈2 s).
         if (families.Count > 0)
         {
             _selectionPanel.Children.Add(Header($"Simplify family types ({families.Count})"));
             var rules = new[] { "Default (category rule)", nameof(SimplifyRule.Faces), nameof(SimplifyRule.Box), nameof(SimplifyRule.Exclude) };
             var current = families.Count == 1 && overrides.SimplifyFamilyType.TryGetValue(families[0], out var rule) ? Array.IndexOf(rules, rule.ToString()) : 0;
             var ruleBox = new ComboBox { ItemsSource = rules, SelectedIndex = Math.Max(0, current), Width = 200 };
-            var applyRule = WindowHelper.Button("Apply");
-            applyRule.Click += (_, _) => SaveOverrides(
+            ruleBox.SelectionChanged += (_, _) => SaveOverrides(
                 o =>
                 {
                     foreach (var f in families)
@@ -1010,8 +1073,9 @@ internal sealed class PreviewWindow
 
                     return o;
                 },
-                "simplification");
-            _selectionPanel.Children.Add(Row(ruleBox, applyRule));
+                "simplification",
+                reextract: true);
+            _selectionPanel.Children.Add(Row(ruleBox));
         }
     }
 
@@ -1037,36 +1101,40 @@ internal sealed class PreviewWindow
         }
 
         _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
+        _selectionPanel.Children.Add(new TextBlock { Text = "Changes apply at once.", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0) });
 
         var usages = spaces.Select(s => SpaceParameters.GetUsage(s.Space)).Distinct().ToList();
-        var usage = new ComboBox { ItemsSource = new[] { "(keep)", "Bolig", "Arbejdsrum" }, SelectedIndex = usages.Count == 1 ? (usages[0] == SpaceUsage.Arbejdsrum ? 2 : 1) : 0, Width = 140 };
-        var excluded = spaces.Select(s => s.UserExcluded).Distinct().ToList();
-        var exclude = new CheckBox { Content = "Exclude from analysis", IsThreeState = excluded.Count > 1, IsChecked = excluded.Count == 1 ? excluded[0] : null, Margin = new Thickness(0, 4, 0, 4) };
-        var glassNames = new[] { "(keep)", "(default)" }.Concat(Glass.Types.Select(t => t.Name)).ToList();
-        var glasses = spaces.Select(s => Glass.Find(SpaceParameters.GetText(s.Space, ParameterSchema.GlassOverride))?.Name ?? "(default)").Distinct().ToList();
-        var glass = new ComboBox { ItemsSource = glassNames, SelectedIndex = glasses.Count == 1 ? glassNames.IndexOf(glasses[0]) : 0, Width = 160 };
-        _selectionPanel.Children.Add(Row(new TextBlock { Text = "Usage: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, usage));
-        _selectionPanel.Children.Add(exclude);
-        _selectionPanel.Children.Add(Row(new TextBlock { Text = "Glass: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, glass));
-        var apply = WindowHelper.Button("Apply", primary: true);
-        apply.Click += (_, _) => EditSpaces(spaces, s =>
+        var usage = new ComboBox { ItemsSource = new[] { "(mixed)", "Bolig", "Arbejdsrum" }, SelectedIndex = usages.Count == 1 ? (usages[0] == SpaceUsage.Arbejdsrum ? 2 : 1) : 0, Width = 140 };
+        usage.SelectionChanged += (_, _) =>
         {
             if (usage.SelectedIndex > 0)
             {
-                SpaceParameters.SetText(s.Space, ParameterSchema.Usage, (string)usage.SelectedItem);
+                EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.Usage, (string)usage.SelectedItem));
             }
+        };
 
-            if (exclude.IsChecked is { } ex)
-            {
-                s.Space.get_Parameter(ParameterSchema.Exclude.Guid)?.Set(ex ? 1 : 0);
-            }
+        var excluded = spaces.Select(s => s.UserExcluded).Distinct().ToList();
+        var exclude = new CheckBox { Content = "Exclude from analysis", IsChecked = excluded.Count == 1 ? excluded[0] : null, Margin = new Thickness(0, 4, 0, 4) };
+        exclude.Click += (_, _) =>
+        {
+            var value = exclude.IsChecked == true;
+            EditSpaces(spaces, s => s.Space.get_Parameter(ParameterSchema.Exclude.Guid)?.Set(value ? 1 : 0));
+        };
 
+        var glassNames = new[] { "(mixed)", "(default)" }.Concat(Glass.Types.Select(t => t.Name)).ToList();
+        var glasses = spaces.Select(s => Glass.Find(SpaceParameters.GetText(s.Space, ParameterSchema.GlassOverride))?.Name ?? "(default)").Distinct().ToList();
+        var glass = new ComboBox { ItemsSource = glassNames, SelectedIndex = glasses.Count == 1 ? glassNames.IndexOf(glasses[0]) : 0, Width = 160 };
+        glass.SelectionChanged += (_, _) =>
+        {
             if (glass.SelectedIndex > 0)
             {
-                SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, glass.SelectedIndex == 1 ? "" : (string)glass.SelectedItem);
+                EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, glass.SelectedIndex == 1 ? "" : (string)glass.SelectedItem));
             }
-        });
-        _selectionPanel.Children.Add(Row(apply));
+        };
+
+        _selectionPanel.Children.Add(Row(new TextBlock { Text = "Usage: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, usage));
+        _selectionPanel.Children.Add(exclude);
+        _selectionPanel.Children.Add(Row(new TextBlock { Text = "Glass: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, glass));
 
         _selectionPanel.Children.Add(Header("Merge"));
         var groups = spaces.Select(s => s.MergeGroup ?? "").Distinct().ToList();
@@ -1078,6 +1146,29 @@ internal sealed class PreviewWindow
         var unmerge = WindowHelper.Button("Clear merge");
         unmerge.Click += (_, _) => EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, ""));
         _selectionPanel.Children.Add(Row(merge, unmerge));
+    }
+
+    /// <summary>Commits a text box on Enter or when it loses focus, if the text changed.</summary>
+    private static void OnCommit(TextBox box, Action<string> commit)
+    {
+        var original = box.Text;
+        void Commit()
+        {
+            if (box.Text != original)
+            {
+                original = box.Text;
+                commit(box.Text);
+            }
+        }
+
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                Commit();
+            }
+        };
+        box.LostKeyboardFocus += (_, _) => Commit();
     }
 
     private void EditSpaces(List<ExtractedSpace> spaces, Action<ExtractedSpace> edit)
@@ -1098,17 +1189,39 @@ internal sealed class PreviewWindow
         return string.Join(", ", groups.Take(6).Select(g => g.Key.ToString("0.00", CultureInfo.InvariantCulture) + (groups.Count > 1 ? $" ({g.Count()})" : ""))) + (groups.Count > 6 ? " …" : "");
     }
 
-    private void SaveOverrides(Func<OverrideSet, OverrideSet> change, string what)
+    /// <param name="reextract">True when the change alters geometry (simplification); otherwise only materials are re-resolved.</param>
+    private void SaveOverrides(Func<OverrideSet, OverrideSet> change, string what, bool reextract = true)
     {
+        OverrideSet overrides;
         using (var t = new DB.Transaction(_doc, $"Early Stage Daylight: {what}"))
         {
             t.Start();
             var settings = ProjectSettings.Load(_doc);
-            (settings with { Overrides = change(settings.Overrides) }).Save(_doc);
+            overrides = change(settings.Overrides);
+            (settings with { Overrides = overrides }).Save(_doc);
             t.Commit();
         }
 
-        Reload(resetCamera: false);
+        if (reextract)
+        {
+            Reload(resetCamera: false);
+            return;
+        }
+
+        // Same resolution as the extraction, without reading the model again: the view updates at once.
+        var glassOfSpace = _extraction.Spaces.ToDictionary(sp => sp.Space.UniqueId, sp => SpaceParameters.GetText(sp.Space, ParameterSchema.GlassOverride));
+        var surfaces = _extraction.Job.Surfaces.Select((surface, i) =>
+        {
+            var source = _extraction.Sources[i];
+            var id = source.IsGlass
+                ? MaterialIds.GlassLt(overrides.GlassLt(source, _extraction.SpaceOfSurface[i] is { } uid ? glassOfSpace.GetValueOrDefault(uid) : null).Lt)
+                : MaterialIds.Opaque(overrides.Reflectance(source).Reflectance);
+            return surface with { Material = id };
+        }).ToList();
+        _extraction = _extraction with { Job = _extraction.Job with { Surfaces = surfaces } };
+        BuildScene();
+        UpdateInfo();
+        ShowSelection();
     }
 
     private static OverrideSet SetAll(Dictionary<string, double> map, IEnumerable<string> keys, double value, OverrideSet o)

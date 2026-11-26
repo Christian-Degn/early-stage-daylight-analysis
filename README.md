@@ -7,6 +7,7 @@ Revit 2025+ add-in (code name QuickDaylight) for fast, early-stage daylight anal
 - Brief: [docs/BRIEF.md](docs/BRIEF.md)
 - Decisions: [docs/DECISIONS.md](docs/DECISIONS.md)
 - Validation: [docs/VALIDATION.md](docs/VALIDATION.md)
+- Plan for the one-window UI and ARK design mode: [docs/PLAN-UI.md](docs/PLAN-UI.md)
 
 ## Build
 

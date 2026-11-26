@@ -106,3 +106,25 @@ public class TriangulatorTests
         Assert.Equal(13, Area(wall, t), 3);
     }
 }
+
+public class PolygonCheckTests
+{
+    [Fact]
+    public void Rectangle_is_valid() =>
+        Assert.True(Core.Geometry.PolygonCheck.IsValid([new(0, 0, 0), new(4, 0, 0), new(4, 0, 2.6f), new(0, 0, 2.6f)]));
+
+    [Fact]
+    public void Collapsed_outline_from_reversed_edges_is_rejected()
+    {
+        // What the old edge reading produced for a rectangle with alternating edge directions: A, C, C, A.
+        Assert.False(Core.Geometry.PolygonCheck.IsValid([new(0, 0, 0), new(4, 0, 2.6f), new(4, 0, 2.6f), new(0, 0, 0)]));
+    }
+
+    [Fact]
+    public void Bow_tie_is_rejected() =>
+        Assert.False(Core.Geometry.PolygonCheck.IsValid([new(0, 0, 0), new(4, 4, 0), new(4, 0, 0), new(0, 4, 0)]));
+
+    [Fact]
+    public void Concave_polygon_is_valid() =>
+        Assert.True(Core.Geometry.PolygonCheck.IsValid([new(0, 0, 3), new(4, 0, 3), new(4, 1, 3), new(1, 1, 3), new(1, 4, 3), new(0, 4, 3)]));
+}

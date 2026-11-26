@@ -2,6 +2,17 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-26: Missing surfaces fixed; run files cleaned up; preview round 2
+
+- **Bug: faces read with edges in the wrong order.** Planar faces with one loop were read by tessellating each `Edge` in its own direction, which is not always the loop direction. Outlines collapsed or got the wrong shape for 2,788 of 12,292 wall faces, 187 of 1,431 floor faces and 187 of 862 roof faces on Vejlsøvej (seen as missing surfaces in the preview, and also missing in Radiance – light leaks, optimistic results). Now read from `Face.GetEdgesAsCurveLoops()` (curves oriented head-to-tail). **Safety net:** every outline is checked (`PolygonCheck`, Core: no repeated vertices, no crossing edges, non-zero area); an invalid one is triangulated by Revit instead and counted in Model check. Results from before this fix should be re-run.
+- **Run files cleaned up** (user: 290 MB after 11 runs was too much). After a run only `results.json` (now compact JSON) is kept: the scene, sky files and job copy are deleted (`RunStore`, unless the Worker gets `--keep-scene`). The job input in `jobs\` is deleted when the Worker exits; stale inputs older than an hour are removed. Before each run the newest **20** run folders are kept (plus the project's last run, for "Last run report"), older ones deleted, and working files left by older versions removed; Diagnostics keeps its **10** newest exports (with the scene, for debugging). Shoebox run folder: 4 KB instead of ~17 MB.
+- **Preview:**
+  - *Model* (plain: neutral grey, light blue glass, everything selectable) is the default view.
+  - **No Apply buttons:** choose the scope first ("For: …"), then a value applies as soon as it is picked or typed and confirmed with Enter / leaving the field. Reflectance and LT changes are re-resolved in memory (same layer rules as the extraction) and redrawn at once; simplification and Space edits re-read the model (≈2 s). "Reset to default" removes the override for the chosen scope. Each change is one Revit undo step.
+  - **Model statistics** are in a collapsed section.
+  - **Spaces as boxes:** floor solid, walls and top see-through in the category/usage colour, height up to the next level minus 0.3 m (2.2–8 m). Windows counted as exterior glazing for a Space are solid blue; windows not counted (interior, or no Space on either side) are faint grey – a direct check of the window assignment. The extraction now records which Space each glass surface belongs to.
+- **Next:** the one-window design, local result store and ARK design mode are planned in [PLAN-UI.md](PLAN-UI.md).
+
 ## 2026-11-26: Phase 4 – preview; grid aligned to each Space
 
 Built in one batch with the grid alignment (one Revit test round).

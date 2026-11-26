@@ -190,6 +190,7 @@ internal sealed class ResultWriter : IExternalEventHandler
         _spaceCount = job.Spaces.Count;
         var jobsFolder = Path.Combine(RunOptions.DefaultRoot, "jobs");
         Directory.CreateDirectory(jobsFolder);
+        Cleanup(ProjectSettings.Load(_doc).LastRunFolder, jobsFolder);
         var jobPath = Path.Combine(jobsFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}.json");
         File.WriteAllText(jobPath, JsonSerializer.Serialize(job, Json.Options));
 
@@ -229,6 +230,13 @@ internal sealed class ResultWriter : IExternalEventHandler
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
                 await process.WaitForExitAsync().ConfigureAwait(false);
+                try
+                {
+                    File.Delete(jobPath); // the run folder has what is needed
+                }
+                catch (IOException)
+                {
+                }
                 if (!_cancelled && _runFolder is null)
                 {
                     _error ??= $"The Worker stopped (exit code {process.ExitCode}). {_stderr.ToString().Trim()}";
@@ -245,6 +253,14 @@ internal sealed class ResultWriter : IExternalEventHandler
                 Event?.Raise();
             }
         });
+    }
+
+    /// <summary>Keeps %LOCALAPPDATA%\QuickDaylight small: last runs only, no working files, no stale job inputs.</summary>
+    private static void Cleanup(string? lastRunFolder, string jobsFolder)
+    {
+        RunStore.Prune(Path.Combine(RunOptions.DefaultRoot, "runs"), RunStore.DefaultKeep, lastRunFolder is null ? null : [lastRunFolder]);
+        RunStore.Prune(Path.Combine(RunOptions.DefaultRoot, "diagnostics"), 10, removeWorkingFiles: false);
+        RunStore.DeleteOldFiles(jobsFolder, TimeSpan.FromHours(1));
     }
 
     private void Cancel()

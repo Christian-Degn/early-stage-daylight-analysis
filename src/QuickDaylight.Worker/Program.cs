@@ -4,7 +4,7 @@ using QuickDaylight.Core.Jobs;
 using QuickDaylight.Radiance;
 
 // Out-of-process worker.
-//   QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--runs <folder>] [--no-cache]
+//   QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--runs <folder>] [--no-cache] [--keep-scene]
 // Progress is written to stdout as JSON lines ({"type":"progress",...}); the last line is {"type":"result",...}.
 // Exit codes: 0 OK, 1 usage error, 2 job failed.
 
@@ -14,6 +14,7 @@ string? jobPath = null;
 string? preset = null;
 string? runsRoot = null;
 var useCache = true;
+var keepScene = false;
 
 for (var i = 0; i < args.Length; i++)
 {
@@ -30,6 +31,9 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--no-cache":
             useCache = false;
+            break;
+        case "--keep-scene":
+            keepScene = true;
             break;
         default:
             return Usage($"Unknown or incomplete argument: {args[i]}");
@@ -57,6 +61,7 @@ try
     {
         RunsRoot = runsRoot ?? options.RunsRoot,
         CacheDir = useCache ? options.CacheDir : null,
+        KeepScene = keepScene,
     };
 
     var runner = new AnalysisRunner(RadianceInstall.Find(), options);
@@ -90,7 +95,7 @@ static int Usage(string? error)
         Console.Error.WriteLine(error);
     }
 
-    Console.Error.WriteLine("Usage: QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--runs <folder>] [--no-cache]");
+    Console.Error.WriteLine("Usage: QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--runs <folder>] [--no-cache] [--keep-scene]");
     Console.Error.WriteLine(Disclaimer.Text);
     return 1;
 }

@@ -20,6 +20,9 @@ public sealed record RunOptions
     /// <summary>Weather file used when the job does not name one (the bundled DRY file).</summary>
     public required string DefaultWeatherFile { get; init; }
 
+    /// <summary>Keep the scene, sky files and job copy in the run folder after the run (for debugging).</summary>
+    public bool KeepScene { get; init; }
+
     /// <summary>Maximum parallel rcontrib processes; null = one per core.</summary>
     public int? MaxProcesses { get; init; }
 
@@ -170,6 +173,11 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
             TimingsSeconds = timings.ToDictionary(kv => kv.Key, kv => Math.Round(kv.Value, 3)),
         };
         result.Save(Path.Combine(runFolder, "results.json"));
+        if (!options.KeepScene)
+        {
+            RunStore.RemoveWorkingFiles(runFolder);
+        }
+
         progress?.Report(new("done", 1));
         return (result, runFolder);
     }

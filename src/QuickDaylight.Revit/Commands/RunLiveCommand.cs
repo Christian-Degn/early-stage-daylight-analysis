@@ -180,12 +180,10 @@ internal sealed class ResultWriter : IExternalEventHandler
     private readonly RunChoices _choices;
     private readonly List<(string UniqueId, string Status, string Reason)> _notAnalysed;
     private readonly double _extractionSeconds;
-    private readonly StringBuilder _stderr = new();
-    private Process? _process;
+    private readonly WorkerProcess _worker = new();
     private ProgressWindow? _progress;
     private string? _runFolder;
     private string? _error;
-    private bool _cancelled;
     private readonly string _preset;
     private readonly Dictionary<string, string> _levelNames;
     private readonly string _runLevel;
@@ -211,59 +209,16 @@ internal sealed class ResultWriter : IExternalEventHandler
     public void Start(UIApplication uiapp, JobDefinition job)
     {
         _spaceCount = job.Spaces.Count;
-        var jobsFolder = Path.Combine(RunOptions.DefaultRoot, "jobs");
-        Directory.CreateDirectory(jobsFolder);
-        Cleanup(ProjectSettings.Load(_doc).LastRunFolder, jobsFolder);
-        var jobPath = Path.Combine(jobsFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}.json");
-        File.WriteAllText(jobPath, JsonSerializer.Serialize(job, Json.Options));
-
-        _progress = new ProgressWindow(uiapp, $"Early Stage Daylight – {_preset} ({_spaceCount} Spaces)", Cancel);
+        WorkerProcess.Cleanup(ProjectSettings.Load(_doc).LastRunFolder);
+        _progress = new ProgressWindow(uiapp, $"Early Stage Daylight – {_preset} ({_spaceCount} Spaces)", _worker.Cancel);
         _progress.Show();
-
-        var psi = new ProcessStartInfo(AddinPaths.WorkerExe)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        psi.ArgumentList.Add("--job");
-        psi.ArgumentList.Add(jobPath);
+        _worker.Progress += (f, text) => _progress?.Report(f, text);
 
         Task.Run(async () =>
         {
             try
             {
-                using var process = new Process { StartInfo = psi };
-                process.OutputDataReceived += (_, e) => OnLine(e.Data);
-                process.ErrorDataReceived += (_, e) =>
-                {
-                    if (e.Data is not null)
-                    {
-                        lock (_stderr)
-                        {
-                            _stderr.AppendLine(e.Data);
-                        }
-                    }
-                };
-                process.Start();
-                _process = process;
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-                await process.WaitForExitAsync().ConfigureAwait(false);
-                try
-                {
-                    File.Delete(jobPath); // the run folder has what is needed
-                }
-                catch (IOException)
-                {
-                }
-                if (!_cancelled && _runFolder is null)
-                {
-                    _error ??= $"The Worker stopped (exit code {process.ExitCode}). {_stderr.ToString().Trim()}";
-                }
+                _runFolder = await _worker.RunAsync(job, _spaceCount).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -271,73 +226,10 @@ internal sealed class ResultWriter : IExternalEventHandler
             }
             finally
             {
-                _process = null;
                 _progress?.Close();
                 Event?.Raise();
             }
         });
-    }
-
-    /// <summary>Keeps %LOCALAPPDATA%\QuickDaylight small: last runs only, no working files, no stale job inputs.</summary>
-    private static void Cleanup(string? lastRunFolder, string jobsFolder)
-    {
-        RunStore.Prune(Path.Combine(RunOptions.DefaultRoot, "runs"), RunStore.DefaultKeep, lastRunFolder is null ? null : [lastRunFolder]);
-        RunStore.Prune(Path.Combine(RunOptions.DefaultRoot, "diagnostics"), 10, removeWorkingFiles: false);
-        RunStore.DeleteOldFiles(jobsFolder, TimeSpan.FromHours(1));
-    }
-
-    private void Cancel()
-    {
-        _cancelled = true;
-        try
-        {
-            _process?.Kill(entireProcessTree: true);
-        }
-        catch (InvalidOperationException)
-        {
-            // Already exited.
-        }
-    }
-
-    private void OnLine(string? line)
-    {
-        if (string.IsNullOrWhiteSpace(line) || line[0] != '{')
-        {
-            return;
-        }
-
-        try
-        {
-            using var json = JsonDocument.Parse(line);
-            var root = json.RootElement;
-            switch (root.GetProperty("type").GetString())
-            {
-                case "progress":
-                    var stage = root.GetProperty("stage").GetString() ?? "";
-                    var fraction = root.GetProperty("fraction").GetDouble();
-                    var (from, to, text) = stage switch
-                    {
-                        "weather" => (0.00, 0.03, "Reading the weather file"),
-                        "sky" => (0.03, 0.08, "Sky matrix"),
-                        "scene" => (0.08, 0.12, "Building the Radiance scene"),
-                        "rcontrib" => (0.12, 0.95, "Tracing daylight"),
-                        "metrics" => (0.95, 0.99, "Calculating sDA"),
-                        _ => (1.0, 1.0, "Finishing"),
-                    };
-                    _progress?.Report(from + ((to - from) * fraction), $"{text}…  ({_spaceCount} Spaces)");
-                    break;
-                case "result":
-                    _runFolder = root.GetProperty("runFolder").GetString();
-                    break;
-                case "error":
-                    _error = root.GetProperty("message").GetString();
-                    break;
-            }
-        }
-        catch (JsonException)
-        {
-            // Not a JSON line; ignore.
-        }
     }
 
     /// <summary>Runs on Revit's API thread after the Worker has finished.</summary>
@@ -345,7 +237,7 @@ internal sealed class ResultWriter : IExternalEventHandler
     {
         try
         {
-            if (_cancelled)
+            if (_worker.Cancelled)
             {
                 TaskDialog.Show("Early Stage Daylight", "The analysis was cancelled. Nothing was written.");
                 return;
@@ -368,7 +260,11 @@ internal sealed class ResultWriter : IExternalEventHandler
             string report;
             try
             {
-                report = Write(run);
+                var sb = new StringBuilder();
+                var options = new WriteOptions(_choices.PlaceTags, _choices.AvfHeatmap, _choices.FilledRegionHeatmap, _choices.CategoryViews, _choices.PlanViews);
+                var written = ModelWriter.Write(_doc, run.Spaces.Select(s => (s, run)).ToList(), run, options, _notAnalysed, _runFolder, sb);
+                sb.Insert(0, BuildSummary(run, written));
+                report = sb.ToString();
             }
             catch (Exception ex)
             {
@@ -426,125 +322,15 @@ internal sealed class ResultWriter : IExternalEventHandler
         }
     }
 
-    private string Write(RunResult run)
-    {
-        var sb = new StringBuilder();
-        var tagsPlaced = 0;
-        var regions = 0;
-        var missing = 0;
-        var cleared = 0;
-        var analysedSpaces = new List<Space>();
-        var settings = ProjectSettings.Load(_doc);
-        var previous = new Dictionary<string, PreviousResult>(settings.Previous);
-
-        using (var t = WarningSwallower.Start(_doc, "Early Stage Daylight: write results", out _))
-        {
-            foreach (var r in run.Spaces)
-            {
-                if (_doc.GetElement(r.Id) is Space space)
-                {
-                    previous[r.Id] = PreviousResult.Read(space);
-                    SpaceParameters.WriteResults(space, ResultParameters.Analysed(r, run));
-                    ResultStorage.Save(space, StoredResult.From(r, run));
-                    analysedSpaces.Add(space);
-                }
-                else
-                {
-                    missing++;
-                }
-            }
-
-            foreach (var (uid, status, reason) in _notAnalysed)
-            {
-                if (_doc.GetElement(uid) is Space space)
-                {
-                    previous[uid] = PreviousResult.Read(space);
-                    SpaceParameters.WriteResults(space, ResultParameters.NotAnalysed(status, reason, run.Started, run.Preset, run.Engine));
-                    ResultStorage.Clear(space);
-                    cleared++;
-                }
-            }
-
-            settings = settings with
-            {
-                PlanViews = _choices.PlanViews,
-                PlaceTags = _choices.PlaceTags,
-                AvfHeatmap = _choices.AvfHeatmap,
-                FilledRegionHeatmap = _choices.FilledRegionHeatmap,
-                CategoryViews = _choices.CategoryViews,
-                Previous = previous,
-                LastRunFolder = _runFolder,
-            };
-            settings.Save(_doc);
-
-            // Plan output. Each part is caught on its own so a problem never undoes the results.
-            if (_choices.FilledRegionHeatmap)
-            {
-                regions = Try(sb, "Heatmap (filled regions)", () => HeatmapPlacer.Place(_doc, run, _choices.PlanViews, sb));
-            }
-
-            var tagViews = _choices.PlanViews.ToList();
-            if (_choices.CategoryViews)
-            {
-                tagViews.AddRange(Try(sb, "Category views", () => CategoryViews.Ensure(_doc, _choices.PlanViews, run, sb)) ?? []);
-            }
-
-            if (_choices.PlaceTags)
-            {
-                tagsPlaced = Try(sb, "Tags", () => TagPlacer.Place(_doc, analysedSpaces, tagViews, sb));
-            }
-
-            if (_choices.AvfHeatmap)
-            {
-                Try(sb, "Heatmap display style", () =>
-                {
-                    AvfHeatmap.PrepareViews(_doc, PlanViews(_choices.PlanViews));
-                    return 0;
-                });
-            }
-
-            t.Commit();
-        }
-
-        // The AVF heatmap is not part of the model, so it is drawn after the transaction.
-        if (_choices.AvfHeatmap)
-        {
-            foreach (var view in PlanViews(_choices.PlanViews))
-            {
-                var shown = Try(sb, $"Heatmap in \"{view.Name}\"", () => AvfHeatmap.Show(_doc, view));
-                sb.AppendLine($"Heatmap (display) in \"{view.Name}\": {shown} Spaces. Use Heatmap on/off to show it again after reopening the model.");
-            }
-        }
-
-        sb.Insert(0, BuildSummary(run, tagsPlaced, regions, missing, cleared));
-        return sb.ToString();
-    }
-
-    private List<ViewPlan> PlanViews(IEnumerable<string> ids) =>
-        ids.Select(id => _doc.GetElement(id)).OfType<ViewPlan>().Where(v => v.GenLevel is not null).ToList();
-
-    private static T? Try<T>(StringBuilder log, string what, Func<T> action)
-    {
-        try
-        {
-            return action();
-        }
-        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
-        {
-            log.AppendLine($"⚠ {what} failed: {ex.Message}");
-            return default;
-        }
-    }
-
-    private string BuildSummary(RunResult run, int tagsPlaced, int regions, int missing, int cleared)
+    private string BuildSummary(RunResult run, ModelWriteResult written)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Preset: {run.Preset} ({run.RadianceParameters}, grid {run.GridSpacing} m)   Engine: {run.Engine}   Weather: {run.WeatherFile}");
         sb.AppendLine($"Time: extraction {_extractionSeconds:0.0} s + analysis {run.TimingsSeconds.GetValueOrDefault("total"):0.0} s");
-        sb.AppendLine($"Results written to {run.Spaces.Count - missing} Spaces. Not analysed in scope (results cleared): {cleared}. Tags placed: {tagsPlaced}. Heatmap regions: {regions}.");
-        if (missing > 0)
+        sb.AppendLine($"Results written to {written.Written} Spaces. Not analysed in scope (results cleared): {written.Cleared}. Tags placed: {written.Tags}. Heatmap regions: {written.Regions}.");
+        if (written.Missing > 0)
         {
-            sb.AppendLine($"⚠ {missing} Space(s) were deleted during the run.");
+            sb.AppendLine($"⚠ {written.Missing} Space(s) were deleted during the run.");
         }
 
         sb.AppendLine($"Run folder: {_runFolder}");
@@ -575,6 +361,135 @@ internal sealed class ResultWriter : IExternalEventHandler
 
         sb.AppendLine();
         return sb.ToString();
+    }
+}
+
+/// <summary>What to write besides the Space parameters.</summary>
+internal sealed record WriteOptions(bool PlaceTags, bool AvfHeatmap, bool FilledRegionHeatmap, bool CategoryViews, List<string> PlanViews);
+
+internal sealed record ModelWriteResult(int Written, int Missing, int Cleared, int Tags, int Regions);
+
+/// <summary>
+/// Writes results to the model: Space parameters, stored point results (for the heatmap), project settings, and the
+/// chosen plan output (filled-region heatmap, category views, tags, AVF heatmap). Must run in an API context.
+/// </summary>
+internal static class ModelWriter
+{
+    /// <param name="results">Each Space's result with the run it came from (date, preset and engine are written per Space).</param>
+    /// <param name="combined">All results as one run, for the plan output.</param>
+    public static ModelWriteResult Write(
+        Document doc,
+        IReadOnlyList<(SpaceResult Space, RunResult Run)> results,
+        RunResult combined,
+        WriteOptions options,
+        IReadOnlyList<(string UniqueId, string Status, string Reason)> notAnalysed,
+        string? lastRunFolder,
+        StringBuilder sb)
+    {
+        var tagsPlaced = 0;
+        var regions = 0;
+        var missing = 0;
+        var cleared = 0;
+        var analysedSpaces = new List<Space>();
+        var settings = ProjectSettings.Load(doc);
+        var previous = new Dictionary<string, PreviousResult>(settings.Previous);
+
+        using (var t = WarningSwallower.Start(doc, "Early Stage Daylight: write results", out _))
+        {
+            foreach (var (r, run) in results)
+            {
+                if (doc.GetElement(r.Id) is Space space)
+                {
+                    previous[r.Id] = PreviousResult.Read(space);
+                    SpaceParameters.WriteResults(space, ResultParameters.Analysed(r, run));
+                    ResultStorage.Save(space, StoredResult.From(r, run));
+                    analysedSpaces.Add(space);
+                }
+                else
+                {
+                    missing++;
+                }
+            }
+
+            foreach (var (uid, status, reason) in notAnalysed)
+            {
+                if (doc.GetElement(uid) is Space space)
+                {
+                    previous[uid] = PreviousResult.Read(space);
+                    SpaceParameters.WriteResults(space, ResultParameters.NotAnalysed(status, reason, combined.Started, combined.Preset, combined.Engine));
+                    ResultStorage.Clear(space);
+                    cleared++;
+                }
+            }
+
+            settings = settings with
+            {
+                PlanViews = options.PlanViews,
+                PlaceTags = options.PlaceTags,
+                AvfHeatmap = options.AvfHeatmap,
+                FilledRegionHeatmap = options.FilledRegionHeatmap,
+                CategoryViews = options.CategoryViews,
+                Previous = previous,
+                LastRunFolder = lastRunFolder ?? settings.LastRunFolder,
+            };
+            settings.Save(doc);
+
+            // Plan output. Each part is caught on its own so a problem never undoes the results.
+            if (options.FilledRegionHeatmap)
+            {
+                regions = Try(sb, "Heatmap (filled regions)", () => HeatmapPlacer.Place(doc, combined, options.PlanViews, sb));
+            }
+
+            var tagViews = options.PlanViews.ToList();
+            if (options.CategoryViews)
+            {
+                tagViews.AddRange(Try(sb, "Category views", () => CategoryViews.Ensure(doc, options.PlanViews, combined, sb)) ?? []);
+            }
+
+            if (options.PlaceTags)
+            {
+                tagsPlaced = Try(sb, "Tags", () => TagPlacer.Place(doc, analysedSpaces, tagViews, sb));
+            }
+
+            if (options.AvfHeatmap)
+            {
+                Try(sb, "Heatmap display style", () =>
+                {
+                    AvfHeatmap.PrepareViews(doc, PlanViews(doc, options.PlanViews));
+                    return 0;
+                });
+            }
+
+            t.Commit();
+        }
+
+        // The AVF heatmap is not part of the model, so it is drawn after the transaction.
+        if (options.AvfHeatmap)
+        {
+            foreach (var view in PlanViews(doc, options.PlanViews))
+            {
+                var shown = Try(sb, $"Heatmap in \"{view.Name}\"", () => AvfHeatmap.Show(doc, view));
+                sb.AppendLine($"Heatmap (display) in \"{view.Name}\": {shown} Spaces. Use Heatmap on/off to show it again after reopening the model.");
+            }
+        }
+
+        return new ModelWriteResult(results.Count - missing, missing, cleared, tagsPlaced, regions);
+    }
+
+    private static List<ViewPlan> PlanViews(Document doc, IEnumerable<string> ids) =>
+        ids.Select(id => doc.GetElement(id)).OfType<ViewPlan>().Where(v => v.GenLevel is not null).ToList();
+
+    private static T? Try<T>(StringBuilder log, string what, Func<T> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
+        {
+            log.AppendLine($"⚠ {what} failed: {ex.Message}");
+            return default;
+        }
     }
 }
 

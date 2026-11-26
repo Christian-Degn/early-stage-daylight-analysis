@@ -2,6 +2,20 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-26: PLAN-UI step 2 – the Dagslys window
+
+- **One button "Dagslys"** (plus About) opens one modal window. The earlier buttons stay in a **"Classic tools"** pull-down until the window has been tested on real projects (then they can go).
+- **Same composition on every tab** (user): a large view on the left, information and inputs in a 400 px panel on the right.
+  - *Model:* 3D analysis model (the Preview, now embedded) | model summary, model check (collapsed details), Create/Sync Spaces, Diagnostics export, then the Preview's view modes, selection editing, north.
+  - *Analysis:* 2D plan of one level with the heatmap from the local store (own WPF drawing, `PlanView`: Space outlines, point-DA cells, counted windows as a plan symbol, sDA labels, north arrow; click / rectangle / Ctrl selection, wheel zoom, right-button pan, F fit, Esc clear) | level, selection, results by category with "Select" (replaces Verify uncertain), DA legend, template and settings, run name, **Run level** / **Run selected**.
+  - *Results:* table of all Spaces with their latest result, change since previous run, template, date, run name (rows select in the plan) | summary per level, run history with name/rename and delete.
+  - *Documentation:* plan coloured by category | write to the model (Space parameters, stored point results, tags, AVF heatmap, filled regions, category views in chosen plan views), export report.
+- **Runs inside the window:** the Worker runs out of process (`WorkerProcess`, shared with the classic Run); progress and Cancel in the footer; the window stays responsive. Results go to the local store only; **only the Documentation tab writes results to the model** (each Space with the date and template of the run it came from; Spaces that cannot be analysed get their status). Material/glass edits on the Model tab are still saved in the project, as before.
+- **Settings templates** (`AnalysisTemplate`, Core): *Early stage* = the Live values, *Documentation* = the Verify values until calibrated (step 4). Every value (grid, -ab, -ad, -lw, edge zone, threshold, ground reflectance) can be changed alone; changed values are framed in Light Taupe and listed ("modified: -ab"). Settings are saved per model in the **local store** (`analysis.json`), not in the project, so the model stays clean.
+- **Noise tolerance:** a change of **±3 points or less** is shown as "≈ unchanged" (Live run-to-run noise on small rooms is about that size; the user reports the same tolerance in Grasshopper, more with low daylight).
+- **Setup runs automatically** when the window opens in a project that is not set up (shared parameters, tag, region types), and the window offers Create Spaces when there are none. Deviation from the plan: Create/Sync is a button on the Model tab, not automatic, because it creates elements in the model.
+- **Design manual (INGENIØR'NE):** header in Dark slate gray with the white logo (embedded SVG, drawn as WPF geometry), tabs on Feldgrau with a Light Taupe underline for the active tab, Light Taupe for the main button of a panel (the spot colour marks what can be clicked), outlined secondary buttons, Roboto Slab for headings, tabs and buttons (installed on the PC; falls back to Segoe UI), Ghost White behind the views, Anti-flash white footer with the disclaimer. Heatmap and category colours are unchanged (data colours, not brand colours).
+
 ## 2026-11-26: PLAN-UI step 1 – local result store and level-based runs
 
 - **Local result store** (`Core/Store/ResultStore`, Revit `LocalStore`): `%LOCALAPPDATA%\QuickDaylight\projects\<key>\` with `model.json` (title, path, last used), `latest.json` (latest result per room, with its point results – kept even when its run is pruned) and `runs\<run id>.json` (compact: per room sDA, category, level, usage, area and cells as in `StoredResult`, ≈ the size of the model storage).

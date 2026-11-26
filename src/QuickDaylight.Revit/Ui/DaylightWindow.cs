@@ -1,0 +1,552 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using QuickDaylight.Core;
+using QuickDaylight.Core.Geometry;
+using QuickDaylight.Core.Jobs;
+using QuickDaylight.Core.Model;
+using QuickDaylight.Core.Store;
+using QuickDaylight.Revit.Commands;
+using QuickDaylight.Revit.Model;
+using Button = System.Windows.Controls.Button;
+using ComboBox = System.Windows.Controls.ComboBox;
+using Grid = System.Windows.Controls.Grid;
+using TextBox = System.Windows.Controls.TextBox;
+using Visibility = System.Windows.Visibility;
+using WColor = System.Windows.Media.Color;
+using Window = System.Windows.Window;
+
+namespace QuickDaylight.Revit.Ui;
+
+/// <summary>A level with Spaces (the scope of a level run).</summary>
+internal sealed record LevelInfo(string Id, string Name, double Elevation, int Spaces, int Analysable)
+{
+    public string Label => $"{Name}  ({Analysable} of {Spaces} Spaces analysable)";
+}
+
+/// <summary>
+/// The one Dagslys window (docs/PLAN-UI.md): modal; a large view on the left and the information and inputs on the
+/// right, the same on every tab. Model: 3D analysis model and materials. Analysis: plan of a level with the heatmap,
+/// settings template, run. Results: table and run history. Documentation: write to the model, report.
+/// Only the Documentation tab (and the Model tab's material edits, as before) change the model.
+/// </summary>
+internal sealed partial class DaylightWindow
+{
+    private const double PanelWidth = 400;
+
+    private readonly UIApplication _uiapp;
+    private readonly Document _doc;
+    private readonly LinkedModel _link;
+    private readonly Window _window;
+    private readonly ResultStore _store;
+    private readonly PreviewWindow _preview;
+    private readonly PlanView _plan = new();
+    private readonly TextBlock _planTitle = new()
+    {
+        FontFamily = Theme.Heading,
+        FontSize = 16,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = Theme.Brush(Theme.DarkSlate),
+        Margin = new Thickness(16, 12, 0, 0),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top,
+        IsHitTestVisible = false,
+    };
+    private readonly ContentControl _left = new();
+    private readonly ScrollViewer _right = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    private readonly StackPanel _tabs = new() { Orientation = Orientation.Horizontal };
+    private readonly TextBlock _status = new() { VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.Brush(Theme.Feldgrau), TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ProgressBar _progress = new() { Width = 220, Height = 8, Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed, Margin = new Thickness(12, 0, 8, 0), Foreground = Theme.Brush(Theme.LightTaupe), Background = Theme.Brush(Theme.White), BorderThickness = new Thickness(0) };
+    private readonly Button _cancel = Theme.Secondary("Cancel");
+    private readonly List<(string Name, Func<UIElement> Left, Func<UIElement> Right, TextBlock Header)> _tabList = [];
+
+    private Extraction _extraction;
+    private List<LevelInfo> _levels = [];
+    private string? _levelId;
+    private LatestResults _latest = new();
+    private List<StoredRun> _runs = [];
+    private AnalysisSettings _settings;
+    private WorkerProcess? _worker;
+    private int _tab;
+    private bool _closed;
+
+    public DaylightWindow(UIApplication uiapp, Document doc, LinkedModel link, Extraction extraction, string? setupNote)
+    {
+        _uiapp = uiapp;
+        _doc = doc;
+        _link = link;
+        _extraction = extraction;
+        _store = LocalStore.For(doc);
+        _settings = _store.LoadSettings<AnalysisSettings>("analysis");
+        if (_settings.GridSpacing <= 0)
+        {
+            _settings = AnalysisTemplate.EarlyStage.Values;
+        }
+
+        _window = WindowHelper.Create(uiapp, "Dagslys – Early Stage Daylight", 1400, 880);
+        _window.WindowState = WindowState.Maximized;
+        _window.Resources = Theme.Resources();
+        _window.FontFamily = Theme.Body;
+        _window.Background = Theme.Brush(Theme.White);
+
+        _preview = new PreviewWindow(uiapp, doc, link, _window);
+        _preview.Extracted += e =>
+        {
+            _extraction = e;
+            BuildLevels();
+            RefreshPlan(fit: false);
+        };
+
+        _plan.SelectionChanged += () => OnPlanSelection();
+        _cancel.Visibility = Visibility.Collapsed;
+        _cancel.Click += (_, _) => _worker?.Cancel();
+
+        _tabList.Add(("Model", () => _preview.View, ModelPanel, new TextBlock()));
+        _tabList.Add(("Analysis", PlanHost, AnalysisPanel, new TextBlock()));
+        _tabList.Add(("Results", ResultsTable, ResultsPanel, new TextBlock()));
+        _tabList.Add(("Documentation", PlanHost, DocumentationPanel, new TextBlock()));
+
+        _window.Content = Layout();
+        _window.PreviewKeyDown += OnKey;
+        _window.Closing += (_, e) =>
+        {
+            if (_worker is not null)
+            {
+                if (MessageBox.Show(_window, "An analysis is running. Stop it and close?", "Dagslys", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                _worker.Cancel();
+            }
+
+            SaveUiState();
+        };
+        _window.Closed += (_, _) => _closed = true;
+
+        LoadStore();
+        BuildLevels();
+        var ui = _store.LoadSettings<UiState>("window");
+        _levelId = _levels.FirstOrDefault(l => l.Id == ui.LevelId)?.Id ?? _levels.FirstOrDefault(l => l.Analysable > 0)?.Id ?? _levels.FirstOrDefault()?.Id;
+        _preview.Load(extraction, resetCamera: true);
+        RefreshPlan(fit: true);
+        Status(setupNote ?? $"{_extraction.Report.AnalysableCount} of {_extraction.Report.SpaceCount} Spaces can be analysed. Results are kept on this PC; they are written to the model only from the Documentation tab.");
+        SelectTab(ui.Tab is >= 0 and < 4 ? ui.Tab : 1);
+    }
+
+    public void ShowDialog() => _window.ShowDialog();
+
+    /// <summary>UI state kept per model in the local store.</summary>
+    private sealed class UiState
+    {
+        public string? LevelId { get; set; }
+        public int Tab { get; set; } = 1;
+    }
+
+    private void SaveUiState()
+    {
+        try
+        {
+            _store.SaveSettings("window", new UiState { LevelId = _levelId, Tab = _tab });
+            _store.SaveSettings("analysis", _settings);
+        }
+        catch (IOException)
+        {
+            // Not important enough to bother the user.
+        }
+    }
+
+    // ------------------------------------------------------------------ layout
+
+    private UIElement Layout()
+    {
+        // Header: the blue base with logo and title.
+        var header = new DockPanel { Background = Theme.Brush(Theme.DarkSlate), Height = 58, LastChildFill = true };
+        var brand = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 0, 0) };
+        if (Theme.Logo(22) is { } logo)
+        {
+            brand.Children.Add(logo);
+            brand.Children.Add(new Border { Width = 1, Height = 26, Background = Theme.Brush(Theme.DarkElectricBlue), Margin = new Thickness(18, 0, 18, 0) });
+        }
+
+        brand.Children.Add(new TextBlock { Text = "Dagslys", FontFamily = Theme.Heading, FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
+        brand.Children.Add(new TextBlock { Text = "Early Stage Daylight", FontFamily = Theme.Heading, FontSize = 13, Foreground = Theme.Brush(WColor.FromRgb(0xBE, 0xC9, 0xCA)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 4, 0, 0) });
+        DockPanel.SetDock(brand, Dock.Left);
+        header.Children.Add(brand);
+        var model = new TextBlock
+        {
+            Text = $"{_doc.Title}  ·  geometry: {_link.Name}",
+            Foreground = Theme.Brush(WColor.FromRgb(0xBE, 0xC9, 0xCA)),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, 20, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        header.Children.Add(model);
+
+        // Tab strip.
+        var strip = new Border { Background = Theme.Brush(Theme.Feldgrau), Child = _tabs, Padding = new Thickness(12, 0, 0, 0) };
+        for (var i = 0; i < _tabList.Count; i++)
+        {
+            var index = i;
+            var label = _tabList[i].Header;
+            label.Text = _tabList[i].Name;
+            label.FontFamily = Theme.Heading;
+            label.FontSize = 14;
+            label.Foreground = Brushes.White;
+            var tab = new Border
+            {
+                Child = label,
+                Padding = new Thickness(18, 10, 18, 8),
+                BorderThickness = new Thickness(0, 0, 0, 3),
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent,
+            };
+            tab.MouseLeftButtonUp += (_, _) => SelectTab(index);
+            tab.MouseEnter += (_, _) => label.Opacity = 1;
+            tab.MouseLeave += (_, _) => label.Opacity = index == _tab ? 1 : 0.75;
+            _tabs.Children.Add(tab);
+        }
+
+        // Footer: disclaimer, status and progress.
+        var footer = new DockPanel { Background = Theme.Brush(Theme.AntiFlash), Height = 34 };
+        var disclaimer = new TextBlock { Text = Disclaimer.Text, Foreground = Theme.Brush(Theme.Cadet), FontFamily = Theme.Heading, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 20, 0) };
+        DockPanel.SetDock(disclaimer, Dock.Left);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _cancel.Padding = new Thickness(10, 1, 10, 1);
+        right.Children.Add(_progress);
+        right.Children.Add(_cancel);
+        DockPanel.SetDock(right, Dock.Right);
+        footer.Children.Add(disclaimer);
+        footer.Children.Add(right);
+        footer.Children.Add(_status);
+
+        // Body: large view left, panel right.
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(PanelWidth) });
+        var panelBorder = new Border { Child = _right, Background = Theme.Brush(Theme.White), BorderBrush = Theme.Brush(Theme.AntiFlash), BorderThickness = new Thickness(1, 0, 0, 0) };
+        Grid.SetColumn(panelBorder, 1);
+        body.Children.Add(new Border { Child = _left, Background = Theme.Brush(Theme.GhostWhite) });
+        body.Children.Add(panelBorder);
+
+        var root = new DockPanel();
+        DockPanel.SetDock(header, Dock.Top);
+        DockPanel.SetDock(strip, Dock.Top);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(header);
+        root.Children.Add(strip);
+        root.Children.Add(footer);
+        root.Children.Add(body);
+        return root;
+    }
+
+    private void SelectTab(int index)
+    {
+        _tab = index;
+        for (var i = 0; i < _tabs.Children.Count; i++)
+        {
+            var tab = (Border)_tabs.Children[i];
+            var selected = i == index;
+            tab.BorderBrush = selected ? Theme.Brush(Theme.LightTaupe) : Brushes.Transparent;
+            var label = _tabList[i].Header;
+            label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            label.Opacity = selected ? 1 : 0.75;
+        }
+
+        _left.Content = null; // a view can only have one parent: detach before re-attaching (the plan is shared)
+        _left.Content = _tabList[index].Left();
+        _right.Content = _tabList[index].Right();
+        _plan.Mode = index == 3 ? PlanMode.Category : PlanMode.Heatmap;
+        _plan.Redraw();
+    }
+
+    /// <summary>Rebuilds the right panel of the current tab (after data changed).</summary>
+    private void RefreshPanel()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        if (_tab == 2)
+        {
+            _left.Content = ResultsTable(); // the table shows the store too
+        }
+
+        var offset = _right.VerticalOffset;
+        _right.Content = _tabList[_tab].Right();
+        _right.ScrollToVerticalOffset(offset);
+    }
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.FocusedElement is TextBox)
+        {
+            return;
+        }
+
+        if (_tab == 0)
+        {
+            _preview.HandleKey(e.Key);
+        }
+        else if (_tab is 1 or 3 && e.Key == Key.Escape)
+        {
+            _plan.ClearSelection();
+        }
+        else if (_tab is 1 or 3 && e.Key == Key.F)
+        {
+            _plan.Fit();
+        }
+    }
+
+    private void Status(string text) => _status.Text = text;
+
+    private static StackPanel NewPanel() => new() { Margin = new Thickness(20, 18, 20, 24) };
+
+    // ------------------------------------------------------------------ data
+
+    private void LoadStore()
+    {
+        _latest = _store.LoadLatest();
+        _runs = _store.Runs();
+    }
+
+    private Dictionary<string, Level?> LevelOfSpace() =>
+        _extraction.Spaces.ToDictionary(s => s.Space.UniqueId, s => _doc.GetElement(s.Space.LevelId) as Level);
+
+    private void BuildLevels()
+    {
+        var levelOf = LevelOfSpace();
+        _levels = _extraction.Spaces
+            .Where(s => levelOf[s.Space.UniqueId] is not null)
+            .GroupBy(s => levelOf[s.Space.UniqueId]!.UniqueId)
+            .Select(g =>
+            {
+                var level = levelOf[g.First().Space.UniqueId]!;
+                return new LevelInfo(g.Key, level.Name, level.ProjectElevation, g.Count(), g.Count(s => s.Analysable));
+            })
+            .OrderBy(l => l.Elevation)
+            .ToList();
+        if (_levelId is not null && _levels.All(l => l.Id != _levelId))
+        {
+            _levelId = _levels.FirstOrDefault()?.Id;
+        }
+    }
+
+    private LevelInfo? CurrentLevel => _levels.FirstOrDefault(l => l.Id == _levelId);
+
+    private List<ExtractedSpace> SpacesOnLevel(string? levelId)
+    {
+        var levelOf = LevelOfSpace();
+        return _extraction.Spaces.Where(s => levelOf[s.Space.UniqueId]?.UniqueId == levelId).ToList();
+    }
+
+    private static string Reason(ExtractedSpace s) =>
+        s.UserExcluded ? "excluded by user" : !s.Enclosed ? "not enclosed" : s.ExteriorGlazing == 0 ? "no windows" : "not analysable";
+
+    /// <summary>Plan of the current level: Space outlines and the counted windows as plan segments.</summary>
+    private PlanData? BuildPlan()
+    {
+        if (CurrentLevel is not { } level)
+        {
+            return null;
+        }
+
+        var spaces = SpacesOnLevel(level.Id).Where(s => s.Floor is not null).ToList();
+        var rooms = spaces.Select(s => new PlanRoom(s.Space.UniqueId, SpaceParameters.Number(s.Space), SpaceParameters.Name(s.Space), s.Floor!, s.Analysable, s.Analysable ? null : Reason(s))).ToList();
+        var ids = rooms.Select(r => r.Id).ToHashSet();
+        var windows = new List<(Point2, Point2)>();
+        for (var i = 0; i < _extraction.Sources.Count; i++)
+        {
+            if (_extraction.Sources[i].IsGlass && _extraction.SpaceOfSurface[i] is { } uid && ids.Contains(uid))
+            {
+                var pts = _extraction.Job.Surfaces[i].Vertices.Select(v => new Point2(v[0], v[1])).ToList();
+                var best = (pts[0], pts[0]);
+                var max = -1.0;
+                foreach (var a in pts)
+                {
+                    foreach (var b in pts)
+                    {
+                        var d = ((a.X - b.X) * (a.X - b.X)) + ((a.Y - b.Y) * (a.Y - b.Y));
+                        if (d > max)
+                        {
+                            max = d;
+                            best = (a, b);
+                        }
+                    }
+                }
+
+                if (max > 0.01)
+                {
+                    windows.Add(best);
+                }
+            }
+        }
+
+        return new PlanData(level.Id, level.Name, rooms, windows, _extraction.Report.NorthAngleDegrees);
+    }
+
+    private void RefreshPlan(bool fit)
+    {
+        var data = BuildPlan();
+        var ids = data?.Rooms.Select(r => r.Id).ToHashSet() ?? [];
+        _plan.Selected.RemoveWhere(id => !ids.Contains(id));
+        _planTitle.Text = CurrentLevel?.Name ?? "";
+        _plan.Show(data, _latest.Rooms, fit);
+    }
+
+    private void SetLevel(string? levelId)
+    {
+        if (levelId == _levelId)
+        {
+            return;
+        }
+
+        _levelId = levelId;
+        _plan.Selected.Clear();
+        RefreshPlan(fit: true);
+        RefreshPanel();
+    }
+
+    private ComboBox LevelPicker()
+    {
+        var box = new ComboBox
+        {
+            ItemsSource = _levels.Select(l => l.Label).ToList(),
+            SelectedIndex = _levels.FindIndex(l => l.Id == _levelId),
+            Padding = new Thickness(6, 3, 6, 3),
+        };
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedIndex >= 0)
+            {
+                SetLevel(_levels[box.SelectedIndex].Id);
+            }
+        };
+        return box;
+    }
+
+    private UIElement PlanHost()
+    {
+        var hint = new TextBlock
+        {
+            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear · Wheel: zoom · Right button: pan · F: fit",
+            Foreground = Theme.Brush(Theme.DarkElectricBlue),
+            FontSize = 11,
+            Margin = new Thickness(12, 8, 12, 8),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            IsHitTestVisible = false,
+        };
+        var title = _planTitle;
+        title.Text = CurrentLevel?.Name ?? "";
+        if (title.Parent is System.Windows.Controls.Panel oldTitle)
+        {
+            oldTitle.Children.Remove(title);
+        }
+
+        if (_plan.Parent is System.Windows.Controls.Panel old)
+        {
+            old.Children.Remove(_plan); // shared by the Analysis and Documentation tabs
+        }
+
+        var grid = new Grid();
+        grid.Children.Add(_plan);
+        grid.Children.Add(title);
+        grid.Children.Add(hint);
+        return grid;
+    }
+
+    private void OnPlanSelection()
+    {
+        if (_tab is 1 or 3)
+        {
+            RefreshPanel();
+        }
+    }
+
+    // ------------------------------------------------------------------ Model tab
+
+    private UIElement ModelPanel()
+    {
+        var p = NewPanel();
+        var r = _extraction.Report;
+        p.Children.Add(Theme.Section("Model", first: true));
+        p.Children.Add(Theme.Text($"Zones: the Spaces of this model ({r.SpaceCount}, {r.AnalysableCount} analysable)"));
+        p.Children.Add(Theme.Text($"Geometry: linked model {_link.Name}"));
+        p.Children.Add(Theme.Text($"Windows / glazing: {r.WindowCount}"));
+        p.Children.Add(Theme.Text($"True north: {ModelCheckReport.NorthText(r.NorthAngleDegrees)}"));
+
+        var errors = r.Count(IssueSeverity.Error);
+        var warnings = r.Count(IssueSeverity.Warning);
+        p.Children.Add(Theme.Section("Model check"));
+        p.Children.Add(Theme.Text(errors + warnings == 0 ? "No problems found." : $"{errors} error(s), {warnings} warning(s)."));
+        p.Children.Add(new Expander
+        {
+            Header = new TextBlock { Text = "Details", Foreground = Theme.Brush(Theme.Feldgrau) },
+            Content = new TextBox
+            {
+                Text = r.ToText(25),
+                IsReadOnly = true,
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11,
+                MaxHeight = 320,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                TextWrapping = TextWrapping.NoWrap,
+            },
+            Margin = new Thickness(0, 4, 0, 0),
+        });
+
+        var sync = Theme.Secondary("Create/Sync Spaces…");
+        sync.ToolTip = "Create or update MEP Spaces from the rooms in the linked model.";
+        sync.Click += (_, _) =>
+        {
+            SyncSpacesCommand.Run(_uiapp);
+            Reextract();
+        };
+        var diagnostics = Theme.Secondary("Diagnostics export");
+        diagnostics.ToolTip = "Writes the analysis model as JSON (for support).";
+        diagnostics.Click += (_, _) =>
+        {
+            var folder = ExtractionCommand.WriteDiagnostics(_doc, _extraction);
+            Status($"Diagnostics written to {folder}");
+        };
+        p.Children.Add(Theme.Row(sync, diagnostics));
+
+        var outer = new StackPanel();
+        outer.Children.Add(p);
+        _preview.PanelContent.Margin = new Thickness(20, 0, 20, 24);
+        if (_preview.PanelContent.Parent is System.Windows.Controls.Panel old)
+        {
+            old.Children.Remove(_preview.PanelContent);
+        }
+
+        outer.Children.Add(_preview.PanelContent);
+        return outer;
+    }
+
+    private void Reextract()
+    {
+        _window.Cursor = Cursors.Wait;
+        try
+        {
+            _extraction = Extractor.Run(_doc, _link);
+        }
+        finally
+        {
+            _window.Cursor = null;
+        }
+
+        _preview.Load(_extraction, resetCamera: false);
+        BuildLevels();
+        RefreshPlan(fit: false);
+        RefreshPanel();
+    }
+}

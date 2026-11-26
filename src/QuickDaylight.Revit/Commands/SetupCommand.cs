@@ -22,6 +22,30 @@ public sealed class SetupCommand : IExternalCommand
             return Result.Cancelled;
         }
 
+        if (SetupRunner.Run(doc) is not { } report)
+        {
+            TaskDialog.Show("Early Stage Daylight", "Setup failed: Revit did not accept the changes.");
+            return Result.Failed;
+        }
+
+        new TaskDialog("Early Stage Daylight")
+        {
+            MainInstruction = report.Warnings > 0
+                ? $"Setup finished with {report.Warnings} warning(s)."
+                : report.Created > 0 ? "Setup finished. The project is ready." : "Nothing to do. The project is already set up.",
+            MainContent = report.ToString(),
+            FooterText = Disclaimer.Text,
+        }.Show();
+        return Result.Succeeded;
+    }
+}
+
+/// <summary>The Setup steps without UI, so the Dagslys window can run them automatically.</summary>
+internal static class SetupRunner
+{
+    /// <returns>The report, or null if Revit rejected the changes.</returns>
+    public static SetupReport? Run(Document doc)
+    {
         var report = new SetupReport();
         Family? tag;
         using (var group = new TransactionGroup(doc, "Early Stage Daylight: Setup"))
@@ -36,8 +60,7 @@ public sealed class SetupCommand : IExternalCommand
                 if (t.Commit() != TransactionStatus.Committed)
                 {
                     group.RollBack();
-                    TaskDialog.Show("Early Stage Daylight", "Setup failed: Revit did not accept the changes.");
-                    return Result.Failed;
+                    return null;
                 }
             }
 
@@ -50,14 +73,6 @@ public sealed class SetupCommand : IExternalCommand
             SpaceTagSetup.CheckReadsTagParameter(doc, tag, report);
         }
 
-        new TaskDialog("Early Stage Daylight")
-        {
-            MainInstruction = report.Warnings > 0
-                ? $"Setup finished with {report.Warnings} warning(s)."
-                : report.Created > 0 ? "Setup finished. The project is ready." : "Nothing to do. The project is already set up.",
-            MainContent = report.ToString(),
-            FooterText = Disclaimer.Text,
-        }.Show();
-        return Result.Succeeded;
+        return report;
     }
 }

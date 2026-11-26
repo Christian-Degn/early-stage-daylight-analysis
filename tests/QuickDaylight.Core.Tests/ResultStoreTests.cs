@@ -88,6 +88,9 @@ public sealed class ResultStoreTests : IDisposable
         var change = Assert.Single(changes);
         Assert.Equal(11, change.Delta);
         Assert.Equal("47 % → 58 % (+11)", change.Text);
+        Assert.False(change.WithinNoise);
+        Assert.Equal("47 % → 49 % (+2, ≈ unchanged)", new RoomChange("a", 47, null, null, 49).Text);
+        Assert.Equal("47 % → 44 % (-3, ≈ unchanged)", new RoomChange("a", 47, null, null, 44).Text);
 
         var latest = store.LoadLatest().Rooms;
         Assert.Equal(3, latest.Count);
@@ -112,5 +115,45 @@ public sealed class ResultStoreTests : IDisposable
 
         Assert.Equal(["r4", "r3", "named"], store.Runs().Select(r => r.RunId));
         Assert.Equal(14, store.LoadLatest().Rooms["a"].SdaPercent);
+    }
+
+    [Fact]
+    public void Stored_room_rebuilds_points_and_previous_result_is_found()
+    {
+        var store = new ResultStore(_root, "m");
+        var t0 = DateTimeOffset.Parse("2026-11-26T10:00:00+01:00");
+        store.Save(Stored(Run("r1", t0, ("a", 40))), new StoredModel());
+        store.Save(Stored(Run("r2", t0.AddHours(1), ("b", 70))), new StoredModel());
+        store.Save(Stored(Run("r3", t0.AddHours(2), ("a", 52))), new StoredModel());
+
+        var latest = store.LoadLatest().Rooms["a"];
+        var previous = ResultStore.PreviousOf(latest, store.Runs());
+        Assert.Equal(40, previous!.SdaPercent);
+        Assert.Null(ResultStore.PreviousOf(store.LoadLatest().Rooms["b"], store.Runs()));
+
+        var space = latest.ToSpaceResult();
+        var point = Assert.Single(space.Points);
+        Assert.Equal(0.25, point.X, 6);
+        Assert.Equal(0.25, point.Y, 6);
+        Assert.Equal(0.85, point.Z, 6);
+        Assert.Equal(0.52, point.Da, 3);
+        Assert.Equal(DaylightCategory.Underperforming, space.Category);
+
+        var run = store.LoadRun("r3")!.ToRunResult([latest]);
+        Assert.Equal("Live", run.Preset);
+        Assert.Single(run.Spaces);
+
+        store.RenameRun("r3", "Option B");
+        Assert.Equal("Option B", store.LoadRun("r3")!.Name);
+    }
+
+    [Fact]
+    public void Settings_round_trip_in_the_store_folder()
+    {
+        var store = new ResultStore(_root, "m");
+        Assert.Equal("Early stage", store.LoadSettings<AnalysisSettings>("analysis").Template);
+        var s = AnalysisTemplate.Documentation.Values with { AmbientBounces = 6 };
+        store.SaveSettings("analysis", s);
+        Assert.Equal(6, store.LoadSettings<AnalysisSettings>("analysis").AmbientBounces);
     }
 }

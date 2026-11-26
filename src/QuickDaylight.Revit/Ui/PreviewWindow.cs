@@ -86,28 +86,63 @@ internal sealed class PreviewWindow
     private Point _mouseLast;
     private bool _dragging;
 
-    public PreviewWindow(UIApplication uiapp, DB.Document doc, LinkedModel link)
+    /// <param name="host">
+    /// The Dagslys window when the preview is its Model tab: the window then shows <see cref="View"/> and
+    /// <see cref="PanelContent"/>, provides the extraction (<see cref="Load"/>) and forwards keys (<see cref="HandleKey"/>).
+    /// Null for the classic Preview command, which gets its own window.
+    /// </param>
+    public PreviewWindow(UIApplication uiapp, DB.Document doc, LinkedModel link, Window? host = null)
     {
         _uiapp = uiapp;
         _doc = doc;
         _link = link;
-        _window = WindowHelper.Create(uiapp, "Early Stage Daylight – Preview (analysis model)", 1300, 820);
-        _window.WindowState = WindowState.Maximized;
         _viewport.Camera = _camera;
         _viewport.Children.Add(_scene);
         _overlay.Children.Add(_band);
-        _window.Content = Layout();
-        _window.KeyDown += (_, e) =>
+        View = BuildView();
+        PanelContent = BuildPanel();
+        if (host is not null)
         {
-            if (e.Key == Key.Escape)
-            {
-                ClearSelection();
-            }
-            else if (e.Key == Key.F && Keyboard.FocusedElement is not TextBox)
-            {
-                FitCamera();
-            }
-        };
+            _window = host;
+            return;
+        }
+
+        _window = WindowHelper.Create(uiapp, "Early Stage Daylight – Preview (analysis model)", 1300, 820);
+        _window.WindowState = WindowState.Maximized;
+        _window.Resources = Theme.Resources();
+        _window.Content = Layout();
+        _window.KeyDown += (_, e) => HandleKey(e.Key);
+    }
+
+    /// <summary>The 3D view (left part of the window).</summary>
+    public UIElement View { get; }
+
+    /// <summary>The side panel's content (not scrolled; the host scrolls it).</summary>
+    public StackPanel PanelContent { get; }
+
+    /// <summary>Raised after the preview re-read the model or changed materials (an edit), with the new extraction.</summary>
+    public event Action<Extraction>? Extracted;
+
+    public void HandleKey(Key key)
+    {
+        if (key == Key.Escape)
+        {
+            ClearSelection();
+        }
+        else if (key == Key.F && Keyboard.FocusedElement is not TextBox)
+        {
+            FitCamera();
+        }
+    }
+
+    /// <summary>Shows an extraction made by the host.</summary>
+    public void Load(Extraction extraction, bool resetCamera)
+    {
+        SetExtraction(extraction);
+        if (resetCamera)
+        {
+            FitCamera();
+        }
     }
 
     private ShowMode Mode => (ShowMode)_show.SelectedIndex;
@@ -124,6 +159,18 @@ internal sealed class PreviewWindow
 
     private UIElement Layout()
     {
+        var side = new ScrollViewer { Content = PanelContent, Width = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.White };
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(side, 1);
+        grid.Children.Add(View);
+        grid.Children.Add(side);
+        return grid;
+    }
+
+    private UIElement BuildView()
+    {
         var view = new Grid();
         view.Children.Add(_viewport);
         view.Children.Add(_overlay);
@@ -136,9 +183,13 @@ internal sealed class PreviewWindow
             _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.85 : 1.18), 1, 3000);
             UpdateCamera();
         };
+        return host;
+    }
 
-        var panel = new StackPanel { Margin = new Thickness(12) };
-        panel.Children.Add(Header("Show"));
+    private StackPanel BuildPanel()
+    {
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(Theme.Section("Show", first: true));
         panel.Children.Add(_show);
         _show.SelectionChanged += (_, _) =>
         {
@@ -188,18 +239,10 @@ internal sealed class PreviewWindow
             Margin = new Thickness(0, 10, 0, 0),
         });
         panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance. " + QuickDaylight.Core.Disclaimer.Text, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
-
-        var side = new ScrollViewer { Content = panel, Width = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.White };
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(side, 1);
-        grid.Children.Add(host);
-        grid.Children.Add(side);
-        return grid;
+        return panel;
     }
 
-    private static TextBlock Header(string text) => new() { Text = text, FontWeight = FontWeights.SemiBold, FontSize = 14, Margin = new Thickness(0, 14, 0, 4) };
+    private static TextBlock Header(string text) => Theme.Section(text);
 
     private static StackPanel Row(params UIElement[] items)
     {
@@ -216,16 +259,29 @@ internal sealed class PreviewWindow
 
     private void Reload(bool resetCamera)
     {
+        Extraction extraction;
         _window.Cursor = Cursors.Wait;
         try
         {
-            _extraction = Extractor.Run(_doc, _link);
+            extraction = Extractor.Run(_doc, _link);
         }
         finally
         {
             _window.Cursor = null;
         }
 
+        SetExtraction(extraction);
+        if (resetCamera)
+        {
+            FitCamera();
+        }
+
+        Extracted?.Invoke(extraction);
+    }
+
+    private void SetExtraction(Extraction extraction)
+    {
+        _extraction = extraction;
         _centroids = _extraction.Job.Surfaces
             .Select(s => s.Vertices.Aggregate(Vector3.Zero, (sum, v) => sum + new Vector3((float)v[0], (float)v[1], (float)v[2])) / s.Vertices.Length)
             .ToList();
@@ -234,10 +290,6 @@ internal sealed class PreviewWindow
         BuildScene();
         UpdateInfo();
         ShowSelection();
-        if (resetCamera)
-        {
-            FitCamera();
-        }
     }
 
     private void UpdateInfo()
@@ -1280,6 +1332,7 @@ internal sealed class PreviewWindow
         BuildScene();
         UpdateInfo();
         ShowSelection();
+        Extracted?.Invoke(_extraction);
     }
 
     private static OverrideSet SetAll(Dictionary<string, double> map, IEnumerable<string> keys, double value, OverrideSet o)

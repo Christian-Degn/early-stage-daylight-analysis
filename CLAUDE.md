@@ -26,7 +26,7 @@ Read these first: `docs/BRIEF.md` (the brief), `docs/DECISIONS.md` (every decisi
 - `src/QuickDaylight.Core` – geometry, sensor grid (rotated per Space), metrics, materials and override layers, simplifier (WindowBuilder, rules), zones (ZoneLocator), Space sync planner, heatmap regions, stored results, HTML report, xlsx writer, parameter schema.
 - `src/QuickDaylight.Radiance` – scene writer, sky matrix (gendaymtx), rcontrib CPU engine, AnalysisRunner, RunStore (clean-up).
 - `src/QuickDaylight.Worker` – out-of-process CLI, JSON-lines progress.
-- `src/QuickDaylight.Revit` – ribbon "Dagslys": Setup, Create/Sync Spaces, Model check, Preview (WPF 3D), Run (Live), Verify uncertain, Results overview, Heatmap on/off, Export report, Diagnostics, About.
+- `src/QuickDaylight.Revit` – ribbon "Dagslys": one **Dagslys** button opens `Ui/DaylightWindow` (tabs Model / Analysis / Results / Documentation; `PlanView` 2D plan, embedded `PreviewWindow`, `Theme` after the company design manual), plus About and a "Classic tools" pull-down with the earlier commands. `WorkerProcess` runs the Worker; `ModelWriter` writes results to the model; `LocalStore` maps a document to its result store.
 - Test models: `S:\2026\2026213 Vejlsøvej 25 - Silkeborg Kommune\10_Tegninger\` – ARK `00_ARK\Revit\VEJ_K01_F2_ARK.rvt`, VENT `04_VENT\VEJ_K08_F2_VENT.rvt` (test on copies; not validation projects). True north is not set on this project.
 
 ## Status (2026-11-26)
@@ -34,5 +34,6 @@ Read these first: `docs/BRIEF.md` (the brief), `docs/DECISIONS.md` (every decisi
 - Phases 0–4 built and tested in Revit 2026 on the Vejlsøvej VENT copy (Spaces are the zones; the linked ARK model gives the geometry; results written to Space parameters; AVF heatmap; report export; preview with click-to-edit).
 - Tested 2026-11-26: face fix verified (0 invalid outlines), sDA change within Live noise, run clean-up works. Space boxes coloured whole with a magenta selection (tested OK).
 - Tested OK 2026-11-26: PLAN-UI step 1 (local result store `%LOCALAPPDATA%\QuickDaylight\projects\<CreationGUID>\`, level scope and run name in the Run dialog, change column in the report).
-- **Next:** continue `docs/PLAN-UI.md` (local result store + level-based runs → one modal window with 3D/2D viewport, tabs and Early stage / Documentation templates → ARK design mode that writes nothing to the model), then calibrate the Documentation template on the reference projects (Viby Bakke, Real Bright II, 2025.396).
+- **Built, not yet tested in Revit:** PLAN-UI step 2, the Dagslys window (see DECISIONS 2026-11-26). The UI look can be checked offline by rendering `PlanView` + `Theme` to PNG with a small WPF harness (job.json + latest.json).
+- **Next:** PLAN-UI step 3 (ARK design mode: Rooms, this model as geometry, nothing written), then calibrate the Documentation template on the reference projects (Viby Bakke, Real Bright II, 2025.396).
 - Open items: ground reflectance 0.20 vs 0.10 (user to decide); heatmap band colours provisional; code signing certificate postponed; Accelerad/OptiX licence check before phase 5.

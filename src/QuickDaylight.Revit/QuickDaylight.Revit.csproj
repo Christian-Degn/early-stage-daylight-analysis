@@ -51,6 +51,11 @@
     <None Include="..\..\resources\ING_Tag_Space_2,0_Dagslys.rfa" Link="resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Company logo (white version) for the Dagslys window header, from the INGENIØR'NE design manual. -->
+    <EmbeddedResource Include="..\..\resources\INGENIOERNE-logo-negativ.svg" LogicalName="QuickDaylight.Logo.svg" />
+  </ItemGroup>
+
   <!--
     Package layout (output folder and deployed add-in folder):
       QuickDaylight.Revit.dll, Core, Radiance, resources\

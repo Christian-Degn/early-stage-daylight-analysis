@@ -39,7 +39,38 @@ public sealed record StoredRoom
         OwnSdaPercent = s.OwnSdaPercent,
         RunId = run.RunId,
         Result = StoredResult.From(s, run),
+        Template = run.Preset,
     };
+
+    /// <summary>Template the result was made with ("Early stage", "Documentation", or the old preset name).</summary>
+    public string Template { get; init; } = "";
+
+    /// <summary>The result as a Worker result again (points rebuilt from the stored cells), e.g. to write it to the model.</summary>
+    public SpaceResult ToSpaceResult()
+    {
+        var r = Result;
+        return new SpaceResult
+        {
+            Id = Id,
+            Name = Name,
+            Usage = Usage,
+            FloorArea = FloorArea,
+            SdaPercent = SdaPercent,
+            SdaFraction = SdaPercent / 100.0,
+            Category = Enum.TryParse<DaylightCategory>(Category, out var c) ? c : DaylightCategory.Underperforming,
+            Group = Group,
+            OwnSdaPercent = OwnSdaPercent,
+            GridSpacing = r.Spacing,
+            GridOriginX = r.OriginX,
+            GridOriginY = r.OriginY,
+            GridAngleDegrees = r.Angle,
+            Points = r.CellValues().Select(v =>
+            {
+                var p = r.Centre(v.Column, v.Row);
+                return new PointResult(p.X, p.Y, r.Z, v.Column, v.Row, v.Da);
+            }).ToList(),
+        };
+    }
 }
 
 /// <summary>A run as kept in the local store.</summary>
@@ -59,7 +90,43 @@ public sealed record StoredRun
 
     /// <summary>Level(s) whose rooms were analysed ("" when the scope was not one level).</summary>
     public string Level { get; init; } = "";
+
+    /// <summary>Template label, e.g. "Early stage (modified: -ab)"; empty for runs from the classic Run command.</summary>
+    public string Template { get; init; } = "";
     public required List<StoredRoom> Rooms { get; init; }
+
+    /// <summary>A Worker-style result holding the given rooms, with this run's settings (for writing to the model).</summary>
+    public RunResult ToRunResult(IEnumerable<StoredRoom> rooms) => new()
+    {
+        JobName = Name ?? RunId,
+        RunId = RunId,
+        Started = Started,
+        Engine = Engine,
+        Preset = Template.Length > 0 ? Template : Preset,
+        RadianceParameters = RadianceParameters,
+        GridSpacing = GridSpacing,
+        WeatherFile = WeatherFile,
+        NorthAngleDegrees = 0,
+        HourRankingKey = "",
+        HourCount = 0,
+        IlluminanceThreshold = 0,
+        TimingsSeconds = [],
+        Spaces = rooms.Select(r => r.ToSpaceResult()).ToList(),
+    };
+
+    /// <summary>A stand-in for a run that was pruned: what its rooms' stored results still say about it.</summary>
+    public static StoredRun Placeholder(StoredRoom room) => new()
+    {
+        RunId = room.RunId,
+        Started = room.Result.Started,
+        Preset = room.Result.Preset,
+        Engine = room.Result.Engine,
+        RadianceParameters = "",
+        GridSpacing = room.Result.Spacing,
+        WeatherFile = room.Result.WeatherFile,
+        Template = room.Template,
+        Rooms = [],
+    };
 }
 
 /// <summary>Latest result per room of a model (kept even when the run it came from is pruned).</summary>
@@ -80,10 +147,24 @@ public sealed record StoredModel
 /// <summary>A room's change since its previous result.</summary>
 public sealed record RoomChange(string Id, int? PreviousSda, string? PreviousCategory, DateTimeOffset? PreviousStarted, int Sda)
 {
+    /// <summary>
+    /// Changes this small are treated as unchanged: run-to-run noise of the Live settings is about this size, and
+    /// Grasshopper/Honeybee results carry a similar tolerance (±3 points).
+    /// </summary>
+    public const int NoiseTolerance = 3;
+
     public int? Delta => PreviousSda is { } p ? Sda - p : null;
 
-    /// <summary>"47 % → 58 % (+11)", or "new" without a previous result.</summary>
-    public string Text => PreviousSda is { } p ? $"{p} % → {Sda} % ({Sda - p:+0;-0;±0})" : "new";
+    /// <summary>True when there is a previous result and the change is within <see cref="NoiseTolerance"/>.</summary>
+    public bool WithinNoise => Delta is { } d && Math.Abs(d) <= NoiseTolerance;
+
+    /// <summary>"47 % → 58 % (+11)", "47 % → 49 % (+2, ≈ unchanged)", or "new" without a previous result.</summary>
+    public string Text => PreviousSda is { } p
+        ? $"{p} % → {Sda} % ({Sda - p:+0;-0;±0}{(WithinNoise ? ", ≈ unchanged" : "")})"
+        : "new";
+
+    public static RoomChange Between(StoredRoom? previous, StoredRoom current) =>
+        new(current.Id, previous?.SdaPercent, previous?.Category, previous?.Result.Started, current.SdaPercent);
 }
 
 /// <summary>
@@ -161,6 +242,35 @@ public sealed class ResultStore
         Write(LatestFile, latest);
         Prune(keep);
         return changes;
+    }
+
+    /// <summary>
+    /// The room's result before <paramref name="current"/>: from the newest earlier stored run that has the room.
+    /// Null if there is none (first run, or the earlier runs were pruned).
+    /// </summary>
+    public static StoredRoom? PreviousOf(StoredRoom current, IReadOnlyList<StoredRun> runsNewestFirst) =>
+        runsNewestFirst
+            .Where(r => r.RunId != current.RunId && r.Started < current.Result.Started)
+            .Select(r => r.Rooms.FirstOrDefault(x => x.Id == current.Id))
+            .FirstOrDefault(x => x is not null);
+
+    /// <summary>Names (or un-names, with null/empty) a run. Named runs are kept until deleted.</summary>
+    public void RenameRun(string runId, string? name)
+    {
+        if (LoadRun(runId) is { } run)
+        {
+            Write(System.IO.Path.Combine(RunsFolder, runId + ".json"), run with { Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim() });
+        }
+    }
+
+    /// <summary>Per-model settings kept with the results (e.g. the analysis settings), never in the Revit model.</summary>
+    public T LoadSettings<T>(string name)
+        where T : class, new() => Read<T>(System.IO.Path.Combine(Folder, name + ".json")) ?? new T();
+
+    public void SaveSettings<T>(string name, T value)
+    {
+        Directory.CreateDirectory(Folder);
+        Write(System.IO.Path.Combine(Folder, name + ".json"), value);
     }
 
     /// <summary>Keeps the newest <paramref name="keep"/> unnamed runs; named runs are kept until deleted.</summary>

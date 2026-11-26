@@ -227,7 +227,6 @@ public sealed class ExportCommand : IExternalCommand
             return Result.Cancelled;
         }
 
-        var name = string.Concat((doc.Title.Length > 0 ? doc.Title : "project").Split(Path.GetInvalidFileNameChars()));
         var picker = new Microsoft.Win32.OpenFolderDialog
         {
             Title = "Folder for the daylight report",
@@ -238,11 +237,24 @@ public sealed class ExportCommand : IExternalCommand
             return Result.Cancelled;
         }
 
-        var folder = Path.Combine(picker.FolderName, $"{name}_dagslys_{DateTime.Now:yyyy-MM-dd_HHmm}");
+        var extraction = Extractor.Run(doc, link);
+        var export = Export(doc, link.Name, extraction, picker.FolderName);
+        if (TaskDialog.Show("Early Stage Daylight", export.Summary + "\nOpen the report now? (Print it to PDF from the browser.)", TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No) == TaskDialogResult.Yes)
+        {
+            Process.Start(new ProcessStartInfo(export.HtmlFile) { UseShellExecute = true });
+        }
+
+        return Result.Succeeded;
+    }
+
+    /// <summary>Writes the report folder (HTML, plan images, Excel) from the results written to the Spaces.</summary>
+    internal static (string Folder, string HtmlFile, string Summary) Export(Document doc, string linkName, Extraction extraction, string parentFolder)
+    {
+        var name = string.Concat((doc.Title.Length > 0 ? doc.Title : "project").Split(Path.GetInvalidFileNameChars()));
+        var folder = Path.Combine(parentFolder, $"{name}_dagslys_{DateTime.Now:yyyy-MM-dd_HHmm}");
         Directory.CreateDirectory(folder);
 
         // Areas and glass areas come from the extraction; results from the Space parameters.
-        var extraction = Extractor.Run(doc, link);
         var settings = ProjectSettings.Load(doc);
         var rows = extraction.Spaces
             .Where(s => s.Space.Location is not null)
@@ -316,7 +328,7 @@ public sealed class ExportCommand : IExternalCommand
         var runInfo = rows.Select(r => r.Preset).Where(p => p.Length > 0).Distinct().ToList() is { Count: > 0 } presets
             ? $"Preset {string.Join(" / ", presets)} · weather file DRY_2001-2010.epw (unless changed) · Radiance (CPU)"
             : "No results yet";
-        var html = HtmlReport.Build(new ReportData(doc.Title, link.Name, DateTimeOffset.Now, runInfo, extraction.Report.NorthAngleDegrees, images, rows));
+        var html = HtmlReport.Build(new ReportData(doc.Title, linkName, DateTimeOffset.Now, runInfo, extraction.Report.NorthAngleDegrees, images, rows));
         var htmlFile = Path.Combine(folder, "report.html");
         File.WriteAllText(htmlFile, html, new System.Text.UTF8Encoding(true));
 
@@ -335,13 +347,8 @@ public sealed class ExportCommand : IExternalCommand
             log.AppendLine($"⚠ Excel file not written: {ex.Message}");
         }
 
-        var summary = $"Report written to\n{folder}\n\n{images.Count} plan image(s), {rows.Count} Spaces.\n{log}\nOpen the report now? (Print it to PDF from the browser.)";
-        if (TaskDialog.Show("Early Stage Daylight", summary, TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No) == TaskDialogResult.Yes)
-        {
-            Process.Start(new ProcessStartInfo(htmlFile) { UseShellExecute = true });
-        }
-
-        return Result.Succeeded;
+        var summary = $"Report written to\n{folder}\n\n{images.Count} plan image(s), {rows.Count} Spaces.\n{log}";
+        return (folder, htmlFile, summary);
     }
 
     /// <summary>Exports one view as PNG; returns the file name relative to the folder, or null.</summary>

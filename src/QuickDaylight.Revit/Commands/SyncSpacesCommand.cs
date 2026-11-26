@@ -18,9 +18,11 @@ namespace QuickDaylight.Revit.Commands;
 [Transaction(TransactionMode.Manual)]
 public sealed class SyncSpacesCommand : IExternalCommand
 {
-    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) => Run(commandData.Application);
+
+    /// <summary>The command without its ExternalCommandData, so the Dagslys window can offer it.</summary>
+    internal static Result Run(UIApplication uiapp)
     {
-        var uiapp = commandData.Application;
         var doc = uiapp.ActiveUIDocument?.Document;
         if (doc is null || doc.IsFamilyDocument)
         {

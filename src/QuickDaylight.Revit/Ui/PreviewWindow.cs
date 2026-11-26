@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using System.Windows.Shapes;
 using Autodesk.Revit.UI;
 using QuickDaylight.Core.Analysis;
 using QuickDaylight.Core.Materials;
@@ -18,38 +19,65 @@ using Button = System.Windows.Controls.Button;
 using CheckBox = System.Windows.Controls.CheckBox;
 using ComboBox = System.Windows.Controls.ComboBox;
 using Grid = System.Windows.Controls.Grid;
-using RadioButton = System.Windows.Controls.RadioButton;
+using Rectangle = System.Windows.Shapes.Rectangle;
 using TextBox = System.Windows.Controls.TextBox;
 using WColor = System.Windows.Media.Color;
 
 namespace QuickDaylight.Revit.Ui;
 
 /// <summary>
-/// Preview of the analysis model (brief section 6.2), built with WPF 3D: rotate (left drag), pan (right drag),
-/// zoom (wheel); click a surface, window or Space to edit it. Modal, so edits run inside the command's API context.
+/// Preview of the analysis model (brief section 6.2): exactly the surfaces sent to Radiance. WPF 3D.
+/// Mouse: left click selects, left drag selects with a rectangle (Ctrl/Shift adds), wheel button rotates,
+/// Shift + wheel button or right button pans, wheel zooms. Esc clears the selection, F fits the view.
+/// Modal, so edits run inside the command's API context.
 /// </summary>
 internal sealed class PreviewWindow
 {
+    private enum ShowMode
+    {
+        Reflectance,
+        GlassLt,
+        SpaceCategory,
+        SpaceUsage,
+    }
+
+    private static readonly string[] ShowLabels = ["Model – reflectance", "Model – glass LT", "Spaces – category", "Spaces – usage"];
+
+    private static readonly (string Label, Func<SurfaceSource, bool> Match)[] Filters =
+    [
+        ("All", _ => true),
+        ("Windows / glass", s => s.IsGlass || s.Category == "OST_Windows"),
+        ("Walls", s => s.Category == "OST_Walls"),
+        ("Floors / roofs / ceilings", s => s.Category is "OST_Floors" or "OST_Roofs" or "OST_Ceilings"),
+        ("Doors", s => s.Category == "OST_Doors"),
+        ("Curtain wall panels", s => s.Category == "OST_CurtainWallPanels"),
+        ("Structure", s => s.Category is "OST_StructuralColumns" or "OST_StructuralFraming" or "OST_Columns"),
+    ];
+
     private readonly UIApplication _uiapp;
     private readonly DB.Document _doc;
     private readonly LinkedModel _link;
     private readonly Window _window;
     private readonly Viewport3D _viewport = new() { ClipToBounds = true };
+    private readonly Canvas _overlay = new() { IsHitTestVisible = false };
+    private readonly Rectangle _band = new() { Stroke = Brushes.DodgerBlue, StrokeThickness = 1, Fill = new SolidColorBrush(WColor.FromArgb(40, 30, 144, 255)), Visibility = Visibility.Collapsed };
     private readonly ModelVisual3D _scene = new();
     private readonly PerspectiveCamera _camera = new() { FieldOfView = 45, NearPlaneDistance = 0.1, FarPlaneDistance = 5000 };
-    private readonly StackPanel _selection = new();
+    private readonly StackPanel _selectionPanel = new();
+    private readonly StackPanel _legend = new();
     private readonly TextBlock _stats = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly TextBlock _north = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly RadioButton _full = new() { Content = "Full model (reflectance / LT)", IsChecked = true, Margin = new Thickness(0, 2, 0, 2) };
-    private readonly RadioButton _spaces = new() { Content = "Spaces only", Margin = new Thickness(0, 2, 0, 2) };
-    private readonly ComboBox _colorBy = new() { ItemsSource = new[] { "Colour by category", "Colour by usage" }, SelectedIndex = 0, Width = 200, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly ComboBox _show = new() { ItemsSource = ShowLabels, SelectedIndex = 0, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly ComboBox _filter = new() { ItemsSource = Filters.Select(f => f.Label).ToList(), SelectedIndex = 0, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
 
-    // Picking: each mesh maps its triangles to a surface index or a Space.
     private readonly Dictionary<MeshGeometry3D, List<int>> _surfaceOfTriangle = [];
     private readonly Dictionary<MeshGeometry3D, List<ExtractedSpace>> _spaceOfTriangle = [];
+    private readonly HashSet<string> _selectedElements = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _selectedSpaces = new(StringComparer.Ordinal);
     private ModelVisual3D? _highlight;
 
     private Extraction _extraction = null!;
+    private List<Vector3> _centroids = [];
     private Point3D _target;
     private double _yaw = -135, _pitch = 35, _distance = 100;
     private Point _mouseDown;
@@ -61,12 +89,28 @@ internal sealed class PreviewWindow
         _uiapp = uiapp;
         _doc = doc;
         _link = link;
-        _window = WindowHelper.Create(uiapp, "Early Stage Daylight – Preview", 1300, 820);
+        _window = WindowHelper.Create(uiapp, "Early Stage Daylight – Preview (analysis model)", 1300, 820);
         _window.WindowState = WindowState.Maximized;
         _viewport.Camera = _camera;
         _viewport.Children.Add(_scene);
+        _overlay.Children.Add(_band);
         _window.Content = Layout();
+        _window.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                ClearSelection();
+            }
+            else if (e.Key == Key.F && Keyboard.FocusedElement is not TextBox)
+            {
+                FitCamera();
+            }
+        };
     }
+
+    private ShowMode Mode => (ShowMode)_show.SelectedIndex;
+
+    private bool SpacesMode => Mode is ShowMode.SpaceCategory or ShowMode.SpaceUsage;
 
     public void ShowDialog()
     {
@@ -78,7 +122,10 @@ internal sealed class PreviewWindow
 
     private UIElement Layout()
     {
-        var host = new Border { Background = new SolidColorBrush(WColor.FromRgb(245, 246, 248)), Child = _viewport };
+        var view = new Grid();
+        view.Children.Add(_viewport);
+        view.Children.Add(_overlay);
+        var host = new Border { Background = new SolidColorBrush(WColor.FromRgb(245, 246, 248)), Child = view, Focusable = true };
         host.MouseDown += OnMouseDown;
         host.MouseMove += OnMouseMove;
         host.MouseUp += OnMouseUp;
@@ -89,50 +136,53 @@ internal sealed class PreviewWindow
         };
 
         var panel = new StackPanel { Margin = new Thickness(12) };
-        panel.Children.Add(Header("View"));
-        panel.Children.Add(_full);
-        panel.Children.Add(_spaces);
-        panel.Children.Add(_colorBy);
-        _full.Checked += (_, _) => BuildScene();
-        _spaces.Checked += (_, _) => BuildScene();
-        _colorBy.SelectionChanged += (_, _) =>
+        panel.Children.Add(Header("Show"));
+        panel.Children.Add(_show);
+        _show.SelectionChanged += (_, _) =>
         {
-            if (_spaces.IsChecked == true)
-            {
-                BuildScene();
-            }
+            ClearSelection(redraw: false);
+            BuildScene();
         };
-        panel.Children.Add(new TextBlock { Text = "Left drag: rotate · Right drag: pan · Wheel: zoom · Click: select", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(Header("Legend"));
+        panel.Children.Add(_legend);
+
+        panel.Children.Add(Header("Select"));
+        panel.Children.Add(Row(new TextBlock { Text = "Filter: ", VerticalAlignment = VerticalAlignment.Center, Width = 45 }, _filter));
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear\nWheel button: rotate · Shift+wheel button or right button: pan · Wheel: zoom · F: fit",
+            Foreground = Brushes.Gray,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 6),
+        });
+        panel.Children.Add(_selectionPanel);
 
         panel.Children.Add(Header("North"));
         panel.Children.Add(_north);
-        var northBox = new TextBox { Width = 70 };
+        var northBox = new TextBox { Width = 60 };
         var setNorth = WindowHelper.Button("Set");
         var resetNorth = WindowHelper.Button("From link");
         setNorth.Click += (_, _) =>
         {
-            if (double.TryParse(northBox.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var deg))
+            if (TryValue(northBox.Text, -360, 360, out var deg))
             {
                 SaveOverrides(o => o with { NorthAngleDegrees = deg }, "set north");
             }
         };
         resetNorth.Click += (_, _) => SaveOverrides(o => o with { NorthAngleDegrees = null }, "reset north");
-        panel.Children.Add(Row(new TextBlock { Text = "Override (° ccw):", VerticalAlignment = VerticalAlignment.Center }, northBox, setNorth, resetNorth));
-
-        panel.Children.Add(Header("Selection"));
-        panel.Children.Add(_selection);
-        _selection.Children.Add(new TextBlock { Text = "Click a surface, a window or (in Spaces only) a Space.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(Row(new TextBlock { Text = "Override (° ccw): ", VerticalAlignment = VerticalAlignment.Center }, northBox, setNorth, resetNorth));
 
         panel.Children.Add(Header("Model"));
         panel.Children.Add(_stats);
         var reload = WindowHelper.Button("Reload from Revit");
-        reload.HorizontalAlignment = HorizontalAlignment.Left;
-        reload.Margin = new Thickness(0, 8, 0, 0);
+        var fit = WindowHelper.Button("Fit view");
         reload.Click += (_, _) => Reload(resetCamera: false);
-        panel.Children.Add(reload);
-        panel.Children.Add(new TextBlock { Text = QuickDaylight.Core.Disclaimer.Text, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
+        fit.Click += (_, _) => FitCamera();
+        panel.Children.Add(Row(reload, fit));
+        panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance. " + QuickDaylight.Core.Disclaimer.Text, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
 
-        var side = new ScrollViewer { Content = panel, Width = 380, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.White };
+        var side = new ScrollViewer { Content = panel, Width = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.White };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -169,8 +219,14 @@ internal sealed class PreviewWindow
             _window.Cursor = null;
         }
 
+        _centroids = _extraction.Job.Surfaces
+            .Select(s => s.Vertices.Aggregate(Vector3.Zero, (sum, v) => sum + new Vector3((float)v[0], (float)v[1], (float)v[2])) / s.Vertices.Length)
+            .ToList();
+        var uids = _extraction.Sources.Select(s => s.ElementUid).ToHashSet();
+        _selectedElements.RemoveWhere(u => !uids.Contains(u));
         BuildScene();
         UpdateInfo();
+        ShowSelection();
         if (resetCamera)
         {
             FitCamera();
@@ -184,8 +240,7 @@ internal sealed class PreviewWindow
         _north.Text = $"True north: {ModelCheckReport.NorthText(r.NorthAngleDegrees)}" + (overrides.NorthAngleDegrees is null ? " (from the linked model)" : " (override)");
 
         var sb = new StringBuilder();
-        sb.AppendLine($"Spaces: {r.SpaceCount}, analysable {r.AnalysableCount}");
-        sb.AppendLine($"Windows / glazing: {r.WindowCount}");
+        sb.AppendLine($"Spaces: {r.SpaceCount}, analysable {r.AnalysableCount} · windows/glazing: {r.WindowCount}");
         var noWindows = r.Issues.Count(i => i.Code == IssueCode.NoWindows);
         var notEnclosed = r.Issues.Count(i => i.Code == IssueCode.SpaceNotEnclosed);
         if (noWindows > 0)
@@ -199,7 +254,6 @@ internal sealed class PreviewWindow
         }
 
         sb.AppendLine($"Overrides in this project: {overrides.Count}");
-        sb.AppendLine();
         sb.AppendLine($"Triangles: {r.Triangles.Total:N0}");
         foreach (var kv in r.Triangles.ByCategory.OrderByDescending(kv => kv.Value))
         {
@@ -217,6 +271,14 @@ internal sealed class PreviewWindow
 
     // ------------------------------------------------------------------ scene
 
+    /// <summary>Reflectance (opaque) or LT (glass) of a surface, from its material id.</summary>
+    private double? Value(int surface, bool glass) => MaterialIds.Definition(_extraction.Job.Surfaces[surface].Material) switch
+    {
+        GlassMaterial g when glass => g.Lt,
+        OpaqueMaterial o when !glass => o.Reflectance,
+        _ => null,
+    };
+
     private void BuildScene()
     {
         _scene.Children.Clear();
@@ -225,35 +287,65 @@ internal sealed class PreviewWindow
         _highlight = null;
 
         var group = new Model3DGroup();
-        group.Children.Add(new AmbientLight(WColor.FromRgb(110, 110, 110)));
-        group.Children.Add(new DirectionalLight(WColor.FromRgb(170, 170, 170), new Vector3D(-0.4, -0.6, -1)));
-        group.Children.Add(new DirectionalLight(WColor.FromRgb(70, 70, 70), new Vector3D(0.5, 0.3, 0.6)));
-
-        var surfaces = _extraction.Job.Surfaces;
-        var spacesMode = _spaces.IsChecked == true;
+        group.Children.Add(new AmbientLight(WColor.FromRgb(120, 120, 120)));
+        group.Children.Add(new DirectionalLight(WColor.FromRgb(160, 160, 160), new Vector3D(-0.4, -0.6, -1)));
+        group.Children.Add(new DirectionalLight(WColor.FromRgb(60, 60, 60), new Vector3D(0.5, 0.3, 0.6)));
         var transparent = new List<GeometryModel3D>();
+        var surfaces = _extraction.Job.Surfaces;
+        var sources = _extraction.Sources;
 
-        // Building surfaces, one mesh per material. In Spaces mode only the glass is shown, for orientation.
+        // One mesh per material; the mode decides colour, ghosting and whether it can be picked.
         foreach (var byMaterial in Enumerable.Range(0, surfaces.Count).GroupBy(i => surfaces[i].Material))
         {
-            var isGlass = byMaterial.Key.StartsWith('g');
-            if (spacesMode && !isGlass)
+            var glass = sources[byMaterial.First()].IsGlass;
+            var value = Value(byMaterial.First(), glass);
+            System.Windows.Media.Media3D.Material material;
+            bool pickable;
+            switch (Mode)
             {
-                continue;
+                case ShowMode.Reflectance when !glass:
+                    material = Solid(Ramp(value ?? 0.5, 0, 1));
+                    pickable = true;
+                    break;
+                case ShowMode.GlassLt when glass:
+                    material = Solid(Ramp(value ?? 0.7, 0.2, 1));
+                    pickable = true;
+                    break;
+                case ShowMode.Reflectance:
+                    material = Ghost(WColor.FromArgb(70, 120, 170, 255));
+                    pickable = true;
+                    break;
+                case ShowMode.GlassLt:
+                    material = Ghost(WColor.FromArgb(28, 150, 150, 150));
+                    pickable = false;
+                    break;
+                default: // Spaces modes: glass only, faint, for orientation
+                    if (!glass)
+                    {
+                        continue;
+                    }
+
+                    material = Ghost(WColor.FromArgb(60, 120, 170, 255));
+                    pickable = false;
+                    break;
             }
 
             var mesh = new MeshGeometry3D();
-            var triangles = new List<int>();
+            var owners = new List<int>();
             foreach (var i in byMaterial)
             {
-                AddPolygon(mesh, surfaces[i].Vertices.Select(v => new Vector3((float)v[0], (float)v[1], (float)v[2])).ToList(), triangles, i);
+                AddPolygon(mesh, Vertices(i), owners, i);
             }
 
-            _surfaceOfTriangle[mesh] = triangles;
-            var model = new GeometryModel3D(mesh, MaterialFor(byMaterial.Key)) { BackMaterial = MaterialFor(byMaterial.Key) };
-            if (isGlass)
+            if (pickable)
             {
-                transparent.Add(model); // drawn last so it does not hide what is behind it
+                _surfaceOfTriangle[mesh] = owners;
+            }
+
+            var model = new GeometryModel3D(mesh, material) { BackMaterial = material };
+            if (material is DiffuseMaterial { Brush: SolidColorBrush { Color.A: < 255 } })
+            {
+                transparent.Add(model);
             }
             else
             {
@@ -261,7 +353,7 @@ internal sealed class PreviewWindow
             }
         }
 
-        if (spacesMode)
+        if (SpacesMode)
         {
             foreach (var byColor in _extraction.Spaces.Where(s => s.Floor is not null).GroupBy(SpaceColor))
             {
@@ -269,18 +361,17 @@ internal sealed class PreviewWindow
                 var owners = new List<ExtractedSpace>();
                 foreach (var s in byColor)
                 {
-                    var z = (float)s.FloorZ + 0.02f;
                     var before = mesh.Positions.Count / 3;
-                    AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, z)).ToList(), null, 0);
+                    AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)s.FloorZ + 0.02f)).ToList(), null, 0);
                     owners.AddRange(Enumerable.Repeat(s, (mesh.Positions.Count / 3) - before));
                 }
 
                 _spaceOfTriangle[mesh] = owners;
-                var material = new DiffuseMaterial(new SolidColorBrush(byColor.Key));
-                group.Children.Add(new GeometryModel3D(mesh, material) { BackMaterial = material });
+                group.Children.Add(new GeometryModel3D(mesh, Solid(byColor.Key)) { BackMaterial = Solid(byColor.Key) });
             }
         }
 
+        // Transparent last, so what is behind them is drawn first.
         foreach (var t in transparent)
         {
             group.Children.Add(t);
@@ -288,9 +379,72 @@ internal sealed class PreviewWindow
 
         group.Children.Add(NorthArrow());
         _scene.Content = group;
+        BuildLegend();
+        UpdateHighlight();
     }
 
-    /// <summary>Adds a planar polygon as separate triangles (three own vertices each, so a hit's vertex index gives the triangle).</summary>
+    private void BuildLegend()
+    {
+        _legend.Children.Clear();
+        var sources = _extraction.Sources;
+        void Entry(WColor color, string text, Action? select)
+        {
+            var swatch = new Border { Width = 18, Height = 14, Background = new SolidColorBrush(color), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 6, 0) };
+            var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Width = 260 };
+            var row = Row(swatch, label);
+            if (select is not null)
+            {
+                var b = WindowHelper.Button("Select");
+                b.Padding = new Thickness(6, 0, 6, 0);
+                b.MinWidth = 0;
+                b.Click += (_, _) => select();
+                row.Children.Add(b);
+            }
+
+            _legend.Children.Add(row);
+        }
+
+        if (Mode is ShowMode.Reflectance or ShowMode.GlassLt)
+        {
+            var glass = Mode == ShowMode.GlassLt;
+            var groups = Enumerable.Range(0, sources.Count)
+                .Where(i => sources[i].IsGlass == glass)
+                .GroupBy(i => Value(i, glass) ?? 0)
+                .OrderBy(g => g.Key);
+            foreach (var g in groups)
+            {
+                var elements = g.Select(i => sources[i].ElementUid).Distinct().ToList();
+                var name = glass ? Glass.Types.FirstOrDefault(t => Math.Abs(t.Lt - g.Key) < 0.0005)?.Name : null;
+                Entry(
+                    glass ? Ramp(g.Key, 0.2, 1) : Ramp(g.Key, 0, 1),
+                    $"{(glass ? "LT" : "R")} {g.Key:0.00}{(name is null ? "" : $" ({name})")} – {elements.Count} element(s)",
+                    () => SelectElements(elements, additive: Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
+            }
+
+            Entry(glass ? WColor.FromRgb(225, 225, 225) : WColor.FromRgb(170, 200, 255), glass ? "Other surfaces (ghosted)" : "Glass (ghosted)", null);
+        }
+        else if (Mode == ShowMode.SpaceCategory)
+        {
+            foreach (var (label, color) in new[] { ("Passed", CategoryColor("Passed")), ("Uncertain", CategoryColor("Uncertain")), ("Underperforming", CategoryColor("Underperforming")), ("Not run yet", CategoryColor("")), ("Not analysed", WColor.FromRgb(200, 200, 200)) })
+            {
+                var spaces = _extraction.Spaces.Where(s => s.Floor is not null && SpaceColor(s) == color).Select(s => s.Space.UniqueId).ToList();
+                Entry(color, $"{label} – {spaces.Count}", () => SelectSpaces(spaces, Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
+            }
+        }
+        else
+        {
+            foreach (var usage in new[] { SpaceUsage.Bolig, SpaceUsage.Arbejdsrum })
+            {
+                var spaces = _extraction.Spaces.Where(s => s.Floor is not null && SpaceParameters.GetUsage(s.Space) == usage).Select(s => s.Space.UniqueId).ToList();
+                Entry(UsageColor(usage), $"{usage} – {spaces.Count}", () => SelectSpaces(spaces, Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
+            }
+        }
+    }
+
+    private List<Vector3> Vertices(int surface) =>
+        _extraction.Job.Surfaces[surface].Vertices.Select(v => new Vector3((float)v[0], (float)v[1], (float)v[2])).ToList();
+
+    /// <summary>Adds a planar polygon as separate triangles (own vertices, so a hit's vertex index gives the triangle).</summary>
     private static void AddPolygon(MeshGeometry3D mesh, List<Vector3> polygon, List<int>? triangleOwner, int owner)
     {
         var idx = Triangulator.Triangulate(polygon);
@@ -307,73 +461,75 @@ internal sealed class PreviewWindow
         }
     }
 
-    private static System.Windows.Media.Media3D.Material MaterialFor(string id)
+    private static DiffuseMaterial Solid(WColor c) => new(new SolidColorBrush(c));
+
+    private static DiffuseMaterial Ghost(WColor c) => new(new SolidColorBrush(c));
+
+    /// <summary>Blue → cyan → green → yellow → red over [min, max].</summary>
+    private static WColor Ramp(double value, double min, double max)
     {
-        switch (MaterialIds.Definition(id))
-        {
-            case GlassMaterial g:
-                var blue = (byte)(120 + (100 * g.Lt));
-                return new DiffuseMaterial(new SolidColorBrush(WColor.FromArgb(90, 90, blue, 255)));
-            case OpaqueMaterial o:
-                var grey = (byte)(40 + (200 * Math.Clamp(o.Reflectance, 0, 1)));
-                return new DiffuseMaterial(new SolidColorBrush(WColor.FromRgb(grey, grey, grey)));
-            default:
-                return new DiffuseMaterial(Brushes.LightGray);
-        }
+        var t = Math.Clamp((value - min) / (max - min), 0, 1);
+        (double R, double G, double B)[] stops = [(40, 70, 200), (40, 190, 220), (90, 200, 90), (250, 220, 50), (220, 50, 40)];
+        var x = t * (stops.Length - 1);
+        var i = Math.Min((int)x, stops.Length - 2);
+        var f = x - i;
+        var a = stops[i];
+        var b = stops[i + 1];
+        return WColor.FromRgb((byte)(a.R + ((b.R - a.R) * f)), (byte)(a.G + ((b.G - a.G) * f)), (byte)(a.B + ((b.B - a.B) * f)));
     }
 
-    private WColor SpaceColor(ExtractedSpace s)
+    private static WColor CategoryColor(string? category) => category switch
     {
-        if (_colorBy.SelectedIndex == 1)
-        {
-            return SpaceParameters.GetUsage(s.Space) == SpaceUsage.Arbejdsrum ? WColor.FromRgb(120, 160, 230) : WColor.FromRgb(240, 180, 120);
-        }
+        nameof(DaylightCategory.Passed) => WColor.FromRgb(110, 200, 90),
+        nameof(DaylightCategory.Uncertain) => WColor.FromRgb(255, 220, 60),
+        nameof(DaylightCategory.Underperforming) => WColor.FromRgb(230, 70, 60),
+        _ => WColor.FromRgb(160, 190, 220),
+    };
 
-        if (!s.Analysable)
-        {
-            return WColor.FromRgb(200, 200, 200);
-        }
+    private static WColor UsageColor(SpaceUsage usage) => usage == SpaceUsage.Arbejdsrum ? WColor.FromRgb(120, 160, 230) : WColor.FromRgb(240, 180, 120);
 
-        return SpaceParameters.GetText(s.Space, ParameterSchema.Category) switch
-        {
-            nameof(DaylightCategory.Passed) => WColor.FromRgb(110, 200, 90),
-            nameof(DaylightCategory.Uncertain) => WColor.FromRgb(255, 220, 60),
-            nameof(DaylightCategory.Underperforming) => WColor.FromRgb(230, 70, 60),
-            _ => WColor.FromRgb(160, 190, 220),
-        };
-    }
+    private WColor SpaceColor(ExtractedSpace s) =>
+        Mode == ShowMode.SpaceUsage ? UsageColor(SpaceParameters.GetUsage(s.Space))
+        : !s.Analysable ? WColor.FromRgb(200, 200, 200)
+        : CategoryColor(SpaceParameters.GetText(s.Space, ParameterSchema.Category));
 
-    /// <summary>A red arrow pointing to true north, next to the model.</summary>
     private Model3D NorthArrow()
     {
         var (min, max) = Bounds();
-        var size = Math.Max(2, Math.Max(max.X - min.X, max.Y - min.Y) * 0.06);
+        var size = (float)Math.Max(2, Math.Max(max.X - min.X, max.Y - min.Y) * 0.06);
         var angle = (_extraction.Report.NorthAngleDegrees + 90) * Math.PI / 180;
         var dir = new Vector3((float)Math.Cos(angle), (float)Math.Sin(angle), 0);
         var side = new Vector3(-dir.Y, dir.X, 0);
-        var c = new Vector3((float)(min.X - (size * 1.5)), (float)(max.Y - size), (float)min.Z);
-        var s = (float)size;
+        var c = new Vector3(min.X - (size * 1.5f), max.Y - size, min.Z);
         var mesh = new MeshGeometry3D();
-        AddPolygon(mesh, [c + (dir * s), c - (dir * s * 0.6f) + (side * s * 0.45f), c - (dir * s * 0.3f), c - (dir * s * 0.6f) - (side * s * 0.45f)], null, 0);
-        var red = new DiffuseMaterial(new SolidColorBrush(WColor.FromRgb(210, 40, 40)));
+        AddPolygon(mesh, [c + (dir * size), c - (dir * size * 0.6f) + (side * size * 0.45f), c - (dir * size * 0.3f), c - (dir * size * 0.6f) - (side * size * 0.45f)], null, 0);
+        var red = Solid(WColor.FromRgb(210, 40, 40));
         return new GeometryModel3D(mesh, red) { BackMaterial = red };
     }
 
     private (Vector3 Min, Vector3 Max) Bounds()
     {
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-        foreach (var v in _extraction.Job.Surfaces.SelectMany(s => s.Vertices))
+        if (_centroids.Count == 0)
         {
-            var p = new Vector3((float)v[0], (float)v[1], (float)v[2]);
-            min = Vector3.Min(min, p);
-            max = Vector3.Max(max, p);
+            return (Vector3.Zero, Vector3.One);
         }
 
-        return min.X > max.X ? (Vector3.Zero, Vector3.One) : (min, max);
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        foreach (var s in _extraction.Job.Surfaces)
+        {
+            foreach (var v in s.Vertices)
+            {
+                var p = new Vector3((float)v[0], (float)v[1], (float)v[2]);
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+        }
+
+        return (min, max);
     }
 
-    // ------------------------------------------------------------------ camera
+    // ------------------------------------------------------------------ camera and mouse
 
     private void FitCamera()
     {
@@ -393,8 +549,30 @@ internal sealed class PreviewWindow
         _camera.UpDirection = new Vector3D(0, 0, 1);
     }
 
+    /// <summary>Screen position of a model point, or null if it is behind the camera.</summary>
+    private Point? ToScreen(Vector3 p)
+    {
+        var look = _camera.LookDirection;
+        look.Normalize();
+        var right = Vector3D.CrossProduct(look, new Vector3D(0, 0, 1));
+        right.Normalize();
+        var up = Vector3D.CrossProduct(right, look);
+        var v = new Point3D(p.X, p.Y, p.Z) - _camera.Position;
+        var z = Vector3D.DotProduct(v, look);
+        if (z <= _camera.NearPlaneDistance)
+        {
+            return null;
+        }
+
+        var w = _viewport.ActualWidth;
+        var h = _viewport.ActualHeight;
+        var f = (w / 2) / Math.Tan(_camera.FieldOfView * Math.PI / 360);
+        return new Point((w / 2) + (f * Vector3D.DotProduct(v, right) / z), (h / 2) - (f * Vector3D.DotProduct(v, up) / z));
+    }
+
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
+        ((UIElement)sender).Focus();
         _mouseDown = _mouseLast = e.GetPosition(_viewport);
         _dragging = false;
         ((UIElement)sender).CaptureMouse();
@@ -402,27 +580,24 @@ internal sealed class PreviewWindow
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed && e.RightButton != MouseButtonState.Pressed)
-        {
-            return;
-        }
-
         var p = e.GetPosition(_viewport);
         var d = p - _mouseLast;
         _mouseLast = p;
-        if ((p - _mouseDown).Length > 3)
+        if ((p - _mouseDown).Length > 4 && (e.LeftButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed))
         {
             _dragging = true;
         }
 
-        if (e.LeftButton == MouseButtonState.Pressed)
+        if (e.LeftButton == MouseButtonState.Pressed && _dragging)
         {
-            _yaw -= d.X * 0.4;
-            _pitch = Math.Clamp(_pitch + (d.Y * 0.4), -89, 89);
+            _band.Visibility = Visibility.Visible;
+            Canvas.SetLeft(_band, Math.Min(p.X, _mouseDown.X));
+            Canvas.SetTop(_band, Math.Min(p.Y, _mouseDown.Y));
+            _band.Width = Math.Abs(p.X - _mouseDown.X);
+            _band.Height = Math.Abs(p.Y - _mouseDown.Y);
         }
-        else
+        else if ((e.MiddleButton == MouseButtonState.Pressed && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) || e.RightButton == MouseButtonState.Pressed)
         {
-            // Pan in the camera plane.
             var look = _camera.LookDirection;
             look.Normalize();
             var right = Vector3D.CrossProduct(look, new Vector3D(0, 0, 1));
@@ -430,132 +605,368 @@ internal sealed class PreviewWindow
             var up = Vector3D.CrossProduct(right, look);
             var scale = _distance * 0.0015;
             _target += (-right * d.X * scale) + (up * d.Y * scale);
+            UpdateCamera();
         }
-
-        UpdateCamera();
+        else if (e.MiddleButton == MouseButtonState.Pressed)
+        {
+            _yaw -= d.X * 0.4;
+            _pitch = Math.Clamp(_pitch + (d.Y * 0.4), -89, 89);
+            UpdateCamera();
+        }
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
         ((UIElement)sender).ReleaseMouseCapture();
-        if (!_dragging && e.ChangedButton == MouseButton.Left)
-        {
-            Pick(e.GetPosition(_viewport));
-        }
-    }
-
-    // ------------------------------------------------------------------ selection and editing
-
-    private void Pick(Point p)
-    {
-        RayMeshGeometry3DHitTestResult? hit = null;
-        VisualTreeHelper.HitTest(_viewport, null, r =>
-        {
-            if (r is RayMeshGeometry3DHitTestResult m && (_surfaceOfTriangle.ContainsKey(m.MeshHit) || _spaceOfTriangle.ContainsKey(m.MeshHit)))
-            {
-                hit = m;
-                return HitTestResultBehavior.Stop;
-            }
-
-            return HitTestResultBehavior.Continue;
-        }, new PointHitTestParameters(p));
-
-        if (hit is null)
+        if (e.ChangedButton != MouseButton.Left)
         {
             return;
         }
 
-        var triangle = hit.VertexIndex1 / 3;
-        if (_spaceOfTriangle.TryGetValue(hit.MeshHit, out var spaces) && triangle < spaces.Count)
+        var additive = Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        if (_band.Visibility == Visibility.Visible)
         {
-            ShowSpace(spaces[triangle]);
+            _band.Visibility = Visibility.Collapsed;
+            BoxSelect(new Rect(_mouseDown, e.GetPosition(_viewport)), additive);
         }
-        else if (_surfaceOfTriangle.TryGetValue(hit.MeshHit, out var owners) && triangle < owners.Count)
+        else if (!_dragging)
         {
-            ShowSurface(owners[triangle]);
+            Pick(e.GetPosition(_viewport), additive);
         }
     }
 
-    private void Highlight(IEnumerable<IReadOnlyList<Vector3>> polygons)
+    // ------------------------------------------------------------------ selection
+
+    private Func<SurfaceSource, bool> FilterMatch => Filters[Math.Max(0, _filter.SelectedIndex)].Match;
+
+    /// <summary>A surface can be selected if the current view shows it pickable and it passes the filter.</summary>
+    private bool Selectable(int surface)
+    {
+        var s = _extraction.Sources[surface];
+        return Mode switch
+        {
+            ShowMode.Reflectance => FilterMatch(s),
+            ShowMode.GlassLt => s.IsGlass && FilterMatch(s),
+            _ => false,
+        };
+    }
+
+    private void Pick(Point p, bool additive)
+    {
+        int? surface = null;
+        ExtractedSpace? space = null;
+        VisualTreeHelper.HitTest(_viewport, null, r =>
+        {
+            if (r is not RayMeshGeometry3DHitTestResult m)
+            {
+                return HitTestResultBehavior.Continue;
+            }
+
+            var triangle = m.VertexIndex1 / 3;
+            if (_spaceOfTriangle.TryGetValue(m.MeshHit, out var spaces) && triangle < spaces.Count)
+            {
+                space = spaces[triangle];
+                return HitTestResultBehavior.Stop;
+            }
+
+            if (_surfaceOfTriangle.TryGetValue(m.MeshHit, out var owners) && triangle < owners.Count && Selectable(owners[triangle]))
+            {
+                surface = owners[triangle];
+                return HitTestResultBehavior.Stop;
+            }
+
+            return HitTestResultBehavior.Continue; // ghosted or filtered out: look behind it
+        }, new PointHitTestParameters(p));
+
+        if (space is not null)
+        {
+            ToggleOrSet(_selectedSpaces, space.Space.UniqueId, additive);
+            _selectedElements.Clear();
+        }
+        else if (surface is { } i)
+        {
+            ToggleOrSet(_selectedElements, _extraction.Sources[i].ElementUid, additive);
+            _selectedSpaces.Clear();
+        }
+        else if (!additive)
+        {
+            ClearSelection(redraw: false);
+        }
+
+        SelectionChanged();
+    }
+
+    private static void ToggleOrSet(HashSet<string> set, string id, bool additive)
+    {
+        if (!additive)
+        {
+            set.Clear();
+            set.Add(id);
+        }
+        else if (!set.Remove(id))
+        {
+            set.Add(id);
+        }
+    }
+
+    private void BoxSelect(Rect rect, bool additive)
+    {
+        if (!additive)
+        {
+            _selectedElements.Clear();
+            _selectedSpaces.Clear();
+        }
+
+        if (SpacesMode)
+        {
+            foreach (var s in _extraction.Spaces.Where(s => s.Floor is not null))
+            {
+                var c = new Vector3((float)s.Floor!.Vertices.Average(v => v.X), (float)s.Floor.Vertices.Average(v => v.Y), (float)s.FloorZ);
+                if (ToScreen(c) is { } sp && rect.Contains(sp))
+                {
+                    _selectedSpaces.Add(s.Space.UniqueId);
+                }
+            }
+        }
+        else
+        {
+            for (var i = 0; i < _centroids.Count; i++)
+            {
+                if (Selectable(i) && ToScreen(_centroids[i]) is { } sp && rect.Contains(sp))
+                {
+                    _selectedElements.Add(_extraction.Sources[i].ElementUid);
+                }
+            }
+        }
+
+        SelectionChanged();
+    }
+
+    private void SelectElements(IEnumerable<string> uids, bool additive)
+    {
+        if (!additive)
+        {
+            _selectedElements.Clear();
+        }
+
+        _selectedSpaces.Clear();
+        _selectedElements.UnionWith(uids);
+        SelectionChanged();
+    }
+
+    private void SelectSpaces(IEnumerable<string> uids, bool additive)
+    {
+        if (!additive)
+        {
+            _selectedSpaces.Clear();
+        }
+
+        _selectedElements.Clear();
+        _selectedSpaces.UnionWith(uids);
+        SelectionChanged();
+    }
+
+    private void ClearSelection(bool redraw = true)
+    {
+        _selectedElements.Clear();
+        _selectedSpaces.Clear();
+        if (redraw)
+        {
+            SelectionChanged();
+        }
+    }
+
+    private void SelectionChanged()
+    {
+        UpdateHighlight();
+        ShowSelection();
+        SelectInRevit();
+    }
+
+    private void UpdateHighlight()
     {
         if (_highlight is not null)
         {
             _scene.Children.Remove(_highlight);
+            _highlight = null;
         }
 
         var mesh = new MeshGeometry3D();
-        foreach (var poly in polygons)
+        if (_selectedSpaces.Count > 0)
         {
-            AddPolygon(mesh, poly.ToList(), null, 0);
+            foreach (var s in _extraction.Spaces.Where(s => s.Floor is not null && _selectedSpaces.Contains(s.Space.UniqueId)))
+            {
+                AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)s.FloorZ + 0.06f)).ToList(), null, 0);
+            }
+        }
+        else if (_selectedElements.Count > 0)
+        {
+            for (var i = 0; i < _extraction.Sources.Count; i++)
+            {
+                if (_selectedElements.Contains(_extraction.Sources[i].ElementUid))
+                {
+                    AddPolygon(mesh, Vertices(i), null, 0);
+                }
+            }
+        }
+
+        if (mesh.Positions.Count == 0)
+        {
+            return;
         }
 
         var material = new MaterialGroup();
-        material.Children.Add(new DiffuseMaterial(new SolidColorBrush(WColor.FromArgb(160, 255, 200, 0))));
-        material.Children.Add(new EmissiveMaterial(new SolidColorBrush(WColor.FromArgb(120, 255, 170, 0))));
+        material.Children.Add(new DiffuseMaterial(new SolidColorBrush(WColor.FromArgb(170, 255, 200, 0))));
+        material.Children.Add(new EmissiveMaterial(new SolidColorBrush(WColor.FromArgb(110, 255, 160, 0))));
         _highlight = new ModelVisual3D { Content = new GeometryModel3D(mesh, material) { BackMaterial = material } };
         _scene.Children.Add(_highlight);
     }
 
-    private void ShowSurface(int index)
+    private void SelectInRevit()
     {
-        var source = _extraction.Sources[index];
-        var sameElement = Enumerable.Range(0, _extraction.Sources.Count).Where(i => _extraction.Sources[i].ElementUid == source.ElementUid).ToList();
-        Highlight(sameElement.Select(i => (IReadOnlyList<Vector3>)_extraction.Job.Surfaces[i].Vertices.Select(v => new Vector3((float)v[0], (float)v[1], (float)v[2])).ToList()));
-        SelectInRevit(source);
+        try
+        {
+            var selection = _uiapp.ActiveUIDocument.Selection;
+            if (_selectedSpaces.Count > 0)
+            {
+                selection.SetElementIds(_extraction.Spaces.Where(s => _selectedSpaces.Contains(s.Space.UniqueId)).Select(s => s.Space.Id).ToList());
+            }
+            else if (_selectedElements.Count is > 0 and <= 500)
+            {
+                var references = _extraction.Sources.Where(s => _selectedElements.Contains(s.ElementUid)).Select(s => s.ElementId).Distinct()
+                    .Select(id => _link.Document.GetElement(new DB.ElementId(id)))
+                    .Where(e => e is not null)
+                    .Select(e => new DB.Reference(e).CreateLinkReference(_link.Instance))
+                    .ToList();
+                selection.SetReferences(references);
+            }
+        }
+        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or ArgumentException)
+        {
+            // Selecting in Revit is a convenience only.
+        }
+    }
 
+    // ------------------------------------------------------------------ editing
+
+    private void ShowSelection()
+    {
+        _selectionPanel.Children.Clear();
+        if (_selectedSpaces.Count > 0)
+        {
+            ShowSpaces();
+        }
+        else if (_selectedElements.Count > 0)
+        {
+            ShowElements();
+        }
+        else
+        {
+            _selectionPanel.Children.Add(new TextBlock
+            {
+                Text = SpacesMode ? "Select Spaces to edit usage, exclusion, glass and merge group." : "Select surfaces or windows to edit reflectance, glass LT or simplification.",
+                Foreground = Brushes.Gray,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+    }
+
+    private void ShowElements()
+    {
         var overrides = ProjectSettings.Load(_doc).Overrides;
-        _selection.Children.Clear();
-        _selection.Children.Add(new TextBlock
-        {
-            Text = $"{source.FamilyType}\nCategory: {source.Category.Replace("OST_", "")} · element {source.ElementId}\n" +
-                   (source.RevitMaterial.Length > 0 ? $"Revit material: {source.RevitMaterial}\n" : "") +
-                   $"Surface type: {source.SurfaceType}",
-            TextWrapping = TextWrapping.Wrap,
-        });
+        var indices = Enumerable.Range(0, _extraction.Sources.Count).Where(i => _selectedElements.Contains(_extraction.Sources[i].ElementUid)).ToList();
+        var sources = indices.Select(i => _extraction.Sources[i]).ToList();
+        var glassIdx = indices.Where(i => _extraction.Sources[i].IsGlass).ToList();
+        var opaqueIdx = indices.Where(i => !_extraction.Sources[i].IsGlass).ToList();
+        var families = sources.Select(s => s.FamilyType).Where(f => f.Length > 0).Distinct().ToList();
 
-        if (source.IsGlass)
+        var info = new StringBuilder();
+        if (_selectedElements.Count == 1)
         {
-            var (lt, layer) = overrides.GlassLt(source, null);
-            var material = MaterialIds.Definition(_extraction.Job.Surfaces[index].Material) as GlassMaterial;
-            _selection.Children.Add(new TextBlock { Text = $"Glass LT in the model: {material?.Lt ?? lt:0.00} ({LayerText(layer)})", Margin = new Thickness(0, 6, 0, 0) });
+            var s = sources[0];
+            info.AppendLine(s.FamilyType);
+            info.AppendLine($"Category: {s.Category.Replace("OST_", "")} · element {s.ElementId}");
+            foreach (var m in sources.Select(x => x.RevitMaterial).Where(m => m.Length > 0).Distinct())
+            {
+                info.AppendLine($"Revit material: {m}");
+            }
+        }
+        else
+        {
+            info.AppendLine($"{_selectedElements.Count} elements, {families.Count} family type(s)");
+            foreach (var f in families.Take(5))
+            {
+                info.AppendLine($"   {f}");
+            }
+
+            if (families.Count > 5)
+            {
+                info.AppendLine($"   … and {families.Count - 5} more");
+            }
+        }
+
+        if (glassIdx.Count > 0)
+        {
+            info.AppendLine("Glass LT: " + Summary(glassIdx.Select(i => Value(i, true) ?? 0)));
+        }
+
+        if (opaqueIdx.Count > 0)
+        {
+            info.AppendLine("Reflectance: " + Summary(opaqueIdx.Select(i => Value(i, false) ?? 0)));
+        }
+
+        _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
+
+        // Glass.
+        if (glassIdx.Count > 0)
+        {
+            var windows = glassIdx.Select(i => _extraction.Sources[i].ElementUid).Distinct().ToList();
+            var windowFamilies = glassIdx.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
+            _selectionPanel.Children.Add(Header("Glass"));
             var type = new ComboBox { ItemsSource = Glass.Types.Select(t => $"{t.Name} (LT {t.Lt:0.00})").ToList(), Width = 200 };
-            var custom = new TextBox { Width = 60, Text = (material?.Lt ?? lt).ToString("0.00", CultureInfo.InvariantCulture) };
-            type.SelectionChanged += (_, _) => custom.Text = Glass.Types[type.SelectedIndex].Lt.ToString("0.00", CultureInfo.InvariantCulture);
-            var scope = new ComboBox { ItemsSource = new[] { "This window", $"Family type {source.FamilyType}" }, SelectedIndex = 1, Width = 320 };
-            _selection.Children.Add(Row(new TextBlock { Text = "Glass: ", VerticalAlignment = VerticalAlignment.Center }, type));
-            _selection.Children.Add(Row(new TextBlock { Text = "LT: ", VerticalAlignment = VerticalAlignment.Center }, custom));
-            _selection.Children.Add(Row(scope));
+            var lt = new TextBox { Width = 60, Text = (Value(glassIdx[0], true) ?? Glass.Default.Lt).ToString("0.00", CultureInfo.InvariantCulture) };
+            type.SelectionChanged += (_, _) => lt.Text = Glass.Types[type.SelectedIndex].Lt.ToString("0.00", CultureInfo.InvariantCulture);
+            var scope = new ComboBox { ItemsSource = new[] { $"Selected windows ({windows.Count})", $"Their family types ({windowFamilies.Count})" }, SelectedIndex = 0, Width = 300 };
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Type: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, type));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "LT: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, lt));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
             var apply = WindowHelper.Button("Apply", primary: true);
             var reset = WindowHelper.Button("Reset");
             apply.Click += (_, _) =>
             {
-                if (TryValue(custom.Text, 0.01, 1, out var v))
+                if (TryValue(lt.Text, 0.01, 1, out var v))
                 {
-                    SaveOverrides(o => Set(o, scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? source.ElementUid : source.FamilyType, v), "glass LT");
+                    SaveOverrides(o => SetAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, v, o), "glass LT");
                 }
             };
-            reset.Click += (_, _) => SaveOverrides(o => Remove(o, scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? source.ElementUid : source.FamilyType), "reset glass LT");
-            _selection.Children.Add(Row(apply, reset));
+            reset.Click += (_, _) => SaveOverrides(o => RemoveAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, o), "reset glass LT");
+            _selectionPanel.Children.Add(Row(apply, reset));
         }
-        else
+
+        // Reflectance.
+        if (opaqueIdx.Count > 0)
         {
-            var (r, layer) = overrides.Reflectance(source);
-            _selection.Children.Add(new TextBlock { Text = $"Reflectance: {r:0.00} ({LayerText(layer)})", Margin = new Thickness(0, 6, 0, 0) });
-            var value = new TextBox { Width = 60, Text = r.ToString("0.00", CultureInfo.InvariantCulture) };
-            var scopes = new List<(string Label, Func<OverrideSet, Dictionary<string, double>> Map, string Key)>
+            var opaque = opaqueIdx.Select(i => _extraction.Sources[i]).ToList();
+            var elements = opaque.Select(s => s.ElementUid).Distinct().ToList();
+            var types = opaque.Select(s => s.FamilyType).Where(f => f.Length > 0).Distinct().ToList();
+            var materials = opaque.Select(s => s.RevitMaterial).Where(m => m.Length > 0).Distinct().ToList();
+            var surfaceTypes = opaque.Select(s => s.SurfaceType).Distinct().ToList();
+            var scopes = new List<(string Label, Func<OverrideSet, Dictionary<string, double>> Map, List<string> Keys)>
             {
-                ("This element", o => o.Element, source.ElementUid),
-                ($"Family type {source.FamilyType}", o => o.FamilyType, source.FamilyType),
+                ($"Selected elements ({elements.Count})", o => o.Element, elements),
+                ($"Their family types ({types.Count})", o => o.FamilyType, types),
             };
-            if (source.RevitMaterial.Length > 0)
+            if (materials.Count > 0)
             {
-                scopes.Add(($"Revit material {source.RevitMaterial}", o => o.RevitMaterial, source.RevitMaterial));
+                scopes.Add(($"Their Revit materials ({string.Join(", ", materials.Take(3))}{(materials.Count > 3 ? " …" : "")})", o => o.RevitMaterial, materials));
             }
 
-            scopes.Add(($"All {source.SurfaceType} surfaces", o => o.SurfaceType, source.SurfaceType));
-            var scope = new ComboBox { ItemsSource = scopes.Select(s => s.Label).ToList(), SelectedIndex = 1, Width = 320 };
-            _selection.Children.Add(Row(new TextBlock { Text = "Reflectance (0–1): ", VerticalAlignment = VerticalAlignment.Center }, value));
-            _selection.Children.Add(Row(scope));
+            scopes.Add(($"All surfaces of type {string.Join(", ", surfaceTypes)}", o => o.SurfaceType, surfaceTypes));
+            _selectionPanel.Children.Add(Header("Reflectance"));
+            var value = new TextBox { Width = 60, Text = (Value(opaqueIdx[0], false) ?? 0.5).ToString("0.00", CultureInfo.InvariantCulture) };
+            var scope = new ComboBox { ItemsSource = scopes.Select(s => s.Label).ToList(), SelectedIndex = 0, Width = 300 };
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Value (0–1): ", VerticalAlignment = VerticalAlignment.Center }, value));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
             var apply = WindowHelper.Button("Apply", primary: true);
             var reset = WindowHelper.Button("Reset");
             apply.Click += (_, _) =>
@@ -563,105 +974,128 @@ internal sealed class PreviewWindow
                 if (TryValue(value.Text, 0, 1, out var v))
                 {
                     var s = scopes[scope.SelectedIndex];
-                    SaveOverrides(o => Set(o, s.Map(o), s.Key, v), "reflectance");
+                    SaveOverrides(o => SetAll(s.Map(o), s.Keys, v, o), "reflectance");
                 }
             };
             reset.Click += (_, _) =>
             {
                 var s = scopes[scope.SelectedIndex];
-                SaveOverrides(o => Remove(o, s.Map(o), s.Key), "reset reflectance");
+                SaveOverrides(o => RemoveAll(s.Map(o), s.Keys, o), "reset reflectance");
             };
-            _selection.Children.Add(Row(apply, reset));
+            _selectionPanel.Children.Add(Row(apply, reset));
         }
 
-        // Simplification of the family type.
-        _selection.Children.Add(new TextBlock { Text = "Simplify this family type:", Margin = new Thickness(0, 10, 0, 0) });
-        var rules = new[] { "Default (category rule)", nameof(SimplifyRule.Faces), nameof(SimplifyRule.Box), nameof(SimplifyRule.Exclude) };
-        var current = overrides.SimplifyFamilyType.TryGetValue(source.FamilyType, out var rule) ? Array.IndexOf(rules, rule.ToString()) : 0;
-        var ruleBox = new ComboBox { ItemsSource = rules, SelectedIndex = Math.Max(0, current), Width = 200 };
-        var applyRule = WindowHelper.Button("Apply");
-        applyRule.Click += (_, _) => SaveOverrides(
-            o =>
-            {
-                if (ruleBox.SelectedIndex == 0)
+        // Simplification of the family types.
+        if (families.Count > 0)
+        {
+            _selectionPanel.Children.Add(Header($"Simplify family types ({families.Count})"));
+            var rules = new[] { "Default (category rule)", nameof(SimplifyRule.Faces), nameof(SimplifyRule.Box), nameof(SimplifyRule.Exclude) };
+            var current = families.Count == 1 && overrides.SimplifyFamilyType.TryGetValue(families[0], out var rule) ? Array.IndexOf(rules, rule.ToString()) : 0;
+            var ruleBox = new ComboBox { ItemsSource = rules, SelectedIndex = Math.Max(0, current), Width = 200 };
+            var applyRule = WindowHelper.Button("Apply");
+            applyRule.Click += (_, _) => SaveOverrides(
+                o =>
                 {
-                    o.SimplifyFamilyType.Remove(source.FamilyType);
-                }
-                else
-                {
-                    o.SimplifyFamilyType[source.FamilyType] = Enum.Parse<SimplifyRule>(rules[ruleBox.SelectedIndex]);
-                }
+                    foreach (var f in families)
+                    {
+                        if (ruleBox.SelectedIndex == 0)
+                        {
+                            o.SimplifyFamilyType.Remove(f);
+                        }
+                        else
+                        {
+                            o.SimplifyFamilyType[f] = Enum.Parse<SimplifyRule>(rules[ruleBox.SelectedIndex]);
+                        }
+                    }
 
-                return o;
-            },
-            "simplification");
-        _selection.Children.Add(Row(ruleBox, applyRule));
+                    return o;
+                },
+                "simplification");
+            _selectionPanel.Children.Add(Row(ruleBox, applyRule));
+        }
     }
 
-    private void ShowSpace(ExtractedSpace s)
+    private void ShowSpaces()
     {
-        Highlight([s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)s.FloorZ + 0.05f)).ToList()]);
-        try
+        var spaces = _extraction.Spaces.Where(s => _selectedSpaces.Contains(s.Space.UniqueId)).ToList();
+        var info = new StringBuilder();
+        if (spaces.Count == 1)
         {
-            _uiapp.ActiveUIDocument.Selection.SetElementIds([s.Space.Id]);
+            var s = spaces[0];
+            var sda = SpaceParameters.GetText(s.Space, ParameterSchema.TagParameter);
+            info.AppendLine($"Space {s.Label}");
+            info.AppendLine($"sDA: {(string.IsNullOrEmpty(sda) ? "–" : sda)} {SpaceParameters.GetText(s.Space, ParameterSchema.Category)}");
+            info.AppendLine($"Area {s.FloorArea:0.0} m² · glass {s.GlassArea:0.00} m² · {s.ExteriorGlazing} windows");
+            if (!s.Analysable)
+            {
+                info.AppendLine($"Not analysed ({(s.UserExcluded ? "excluded" : !s.Enclosed ? "not enclosed" : "no windows")})");
+            }
         }
-        catch (Autodesk.Revit.Exceptions.ApplicationException)
+        else
         {
+            info.AppendLine($"{spaces.Count} Spaces: {string.Join(", ", spaces.Take(8).Select(s => s.Label))}{(spaces.Count > 8 ? " …" : "")}");
         }
 
-        var sda = SpaceParameters.GetText(s.Space, ParameterSchema.TagParameter);
-        var category = SpaceParameters.GetText(s.Space, ParameterSchema.Category);
-        _selection.Children.Clear();
-        _selection.Children.Add(new TextBlock
-        {
-            Text = $"Space {s.Label}\nsDA: {(string.IsNullOrEmpty(sda) ? "–" : sda)} {category}\n" +
-                   $"Area {s.FloorArea:0.0} m² · glass {s.GlassArea:0.00} m² · {s.ExteriorGlazing} windows" +
-                   (s.Analysable ? "" : $"\nNot analysed ({(s.UserExcluded ? "excluded" : !s.Enclosed ? "not enclosed" : "no windows")})"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+        _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
 
-        var usage = new ComboBox { ItemsSource = new[] { "Bolig", "Arbejdsrum" }, SelectedIndex = SpaceParameters.GetUsage(s.Space) == SpaceUsage.Arbejdsrum ? 1 : 0, Width = 140 };
-        var exclude = new CheckBox { Content = "Exclude from analysis", IsChecked = s.UserExcluded, Margin = new Thickness(0, 4, 0, 4) };
-        var glassNames = new[] { "(default)" }.Concat(Glass.Types.Select(t => t.Name)).ToList();
-        var currentGlass = Glass.Find(SpaceParameters.GetText(s.Space, ParameterSchema.GlassOverride));
-        var glass = new ComboBox { ItemsSource = glassNames, SelectedIndex = currentGlass is null ? 0 : glassNames.IndexOf(currentGlass.Name), Width = 160 };
-        var merge = new TextBox { Width = 180, Text = s.MergeGroup ?? "" };
-        _selection.Children.Add(Row(new TextBlock { Text = "Usage: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, usage));
-        _selection.Children.Add(exclude);
-        _selection.Children.Add(Row(new TextBlock { Text = "Glass: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, glass));
-        _selection.Children.Add(Row(new TextBlock { Text = "Merge group: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, merge));
+        var usages = spaces.Select(s => SpaceParameters.GetUsage(s.Space)).Distinct().ToList();
+        var usage = new ComboBox { ItemsSource = new[] { "(keep)", "Bolig", "Arbejdsrum" }, SelectedIndex = usages.Count == 1 ? (usages[0] == SpaceUsage.Arbejdsrum ? 2 : 1) : 0, Width = 140 };
+        var excluded = spaces.Select(s => s.UserExcluded).Distinct().ToList();
+        var exclude = new CheckBox { Content = "Exclude from analysis", IsThreeState = excluded.Count > 1, IsChecked = excluded.Count == 1 ? excluded[0] : null, Margin = new Thickness(0, 4, 0, 4) };
+        var glassNames = new[] { "(keep)", "(default)" }.Concat(Glass.Types.Select(t => t.Name)).ToList();
+        var glasses = spaces.Select(s => Glass.Find(SpaceParameters.GetText(s.Space, ParameterSchema.GlassOverride))?.Name ?? "(default)").Distinct().ToList();
+        var glass = new ComboBox { ItemsSource = glassNames, SelectedIndex = glasses.Count == 1 ? glassNames.IndexOf(glasses[0]) : 0, Width = 160 };
+        _selectionPanel.Children.Add(Row(new TextBlock { Text = "Usage: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, usage));
+        _selectionPanel.Children.Add(exclude);
+        _selectionPanel.Children.Add(Row(new TextBlock { Text = "Glass: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, glass));
         var apply = WindowHelper.Button("Apply", primary: true);
-        apply.Click += (_, _) =>
+        apply.Click += (_, _) => EditSpaces(spaces, s =>
         {
-            using (var t = new DB.Transaction(_doc, "Early Stage Daylight: edit Space"))
+            if (usage.SelectedIndex > 0)
             {
-                t.Start();
                 SpaceParameters.SetText(s.Space, ParameterSchema.Usage, (string)usage.SelectedItem);
-                s.Space.get_Parameter(ParameterSchema.Exclude.Guid)?.Set(exclude.IsChecked == true ? 1 : 0);
-                SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, glass.SelectedIndex == 0 ? "" : (string)glass.SelectedItem);
-                SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, merge.Text.Trim());
-                t.Commit();
             }
 
-            Reload(resetCamera: false);
-        };
-        _selection.Children.Add(Row(apply));
+            if (exclude.IsChecked is { } ex)
+            {
+                s.Space.get_Parameter(ParameterSchema.Exclude.Guid)?.Set(ex ? 1 : 0);
+            }
+
+            if (glass.SelectedIndex > 0)
+            {
+                SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, glass.SelectedIndex == 1 ? "" : (string)glass.SelectedItem);
+            }
+        });
+        _selectionPanel.Children.Add(Row(apply));
+
+        _selectionPanel.Children.Add(Header("Merge"));
+        var groups = spaces.Select(s => s.MergeGroup ?? "").Distinct().ToList();
+        _selectionPanel.Children.Add(new TextBlock { Text = groups.Count == 1 && groups[0].Length > 0 ? $"Merge group: {groups[0]}" : groups.Count == 1 ? "Not merged" : "Mixed merge groups", Foreground = Brushes.Gray });
+        var merge = WindowHelper.Button("Merge selected");
+        merge.IsEnabled = spaces.Count > 1;
+        var name = MergeSuggestions.GroupName(spaces.Select(s => SpaceParameters.Number(s.Space)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+        merge.Click += (_, _) => EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, name));
+        var unmerge = WindowHelper.Button("Clear merge");
+        unmerge.Click += (_, _) => EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, ""));
+        _selectionPanel.Children.Add(Row(merge, unmerge));
     }
 
-    private void SelectInRevit(SurfaceSource source)
+    private void EditSpaces(List<ExtractedSpace> spaces, Action<ExtractedSpace> edit)
     {
-        try
+        using (var t = new DB.Transaction(_doc, "Early Stage Daylight: edit Spaces"))
         {
-            if (_link.Document.GetElement(new DB.ElementId(source.ElementId)) is { } linked)
-            {
-                var reference = new DB.Reference(linked).CreateLinkReference(_link.Instance);
-                _uiapp.ActiveUIDocument.Selection.SetReferences([reference]);
-            }
+            t.Start();
+            spaces.ForEach(edit);
+            t.Commit();
         }
-        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or ArgumentException)
-        {
-            // Selecting linked elements is a convenience only.
-        }
+
+        Reload(resetCamera: false);
+    }
+
+    private static string Summary(IEnumerable<double> values)
+    {
+        var groups = values.GroupBy(v => Math.Round(v, 3)).OrderBy(g => g.Key).ToList();
+        return string.Join(", ", groups.Take(6).Select(g => g.Key.ToString("0.00", CultureInfo.InvariantCulture) + (groups.Count > 1 ? $" ({g.Count()})" : ""))) + (groups.Count > 6 ? " …" : "");
     }
 
     private void SaveOverrides(Func<OverrideSet, OverrideSet> change, string what)
@@ -677,15 +1111,23 @@ internal sealed class PreviewWindow
         Reload(resetCamera: false);
     }
 
-    private static OverrideSet Set(OverrideSet o, Dictionary<string, double> map, string key, double value)
+    private static OverrideSet SetAll(Dictionary<string, double> map, IEnumerable<string> keys, double value, OverrideSet o)
     {
-        map[key] = Math.Round(value, 3);
+        foreach (var k in keys)
+        {
+            map[k] = Math.Round(value, 3);
+        }
+
         return o;
     }
 
-    private static OverrideSet Remove(OverrideSet o, Dictionary<string, double> map, string key)
+    private static OverrideSet RemoveAll(Dictionary<string, double> map, IEnumerable<string> keys, OverrideSet o)
     {
-        map.Remove(key);
+        foreach (var k in keys)
+        {
+            map.Remove(k);
+        }
+
         return o;
     }
 
@@ -699,15 +1141,4 @@ internal sealed class PreviewWindow
         MessageBox.Show(_window, $"Enter a value between {min} and {max}.", "Early Stage Daylight");
         return false;
     }
-
-    private static string LayerText(OverrideLayer layer) => layer switch
-    {
-        OverrideLayer.Default => "BR18 default",
-        OverrideLayer.SurfaceType => "surface type override",
-        OverrideLayer.RevitMaterial => "Revit material override",
-        OverrideLayer.FamilyType => "family type override",
-        OverrideLayer.Element => "element override",
-        OverrideLayer.Space => "Space glass override",
-        _ => layer.ToString(),
-    };
 }

@@ -1,0 +1,108 @@
+using System.Numerics;
+using QuickDaylight.Core.Jobs;
+using QuickDaylight.Core.Materials;
+using QuickDaylight.Core.Simplifier;
+
+namespace QuickDaylight.Core.Tests;
+
+public class OverrideTests
+{
+    private static SurfaceSource Wall => new("uid-1", 1, "OST_Walls", "Basic Wall: A_Indervaeg-150mm", "Gips hvid", Br18.InteriorWall, false);
+
+    [Fact]
+    public void Default_is_br18()
+    {
+        var (r, layer) = new OverrideSet().Reflectance(Wall);
+        Assert.Equal(0.5, r);
+        Assert.Equal(OverrideLayer.Default, layer);
+    }
+
+    [Fact]
+    public void Most_specific_layer_wins()
+    {
+        var o = new OverrideSet();
+        o.SurfaceType[Br18.InteriorWall] = 0.6;
+        Assert.Equal((0.6, OverrideLayer.SurfaceType), o.Reflectance(Wall));
+        o.RevitMaterial["Gips hvid"] = 0.8;
+        Assert.Equal((0.8, OverrideLayer.RevitMaterial), o.Reflectance(Wall));
+        o.FamilyType["Basic Wall: A_Indervaeg-150mm"] = 0.4;
+        Assert.Equal((0.4, OverrideLayer.FamilyType), o.Reflectance(Wall));
+        o.Element["uid-1"] = 0.3;
+        Assert.Equal((0.3, OverrideLayer.Element), o.Reflectance(Wall));
+    }
+
+    [Fact]
+    public void Glass_lt_layers()
+    {
+        var glass = new SurfaceSource("w-1", 2, "OST_Windows", "Alu-vindue: 732 x 1200", "Glas", Br18.DefaultGlass, true);
+        var o = new OverrideSet();
+        Assert.Equal((0.73, OverrideLayer.Default), o.GlassLt(glass, null));
+        Assert.Equal((0.61, OverrideLayer.Space), o.GlassLt(glass, "skn176"));
+        o.GlassFamilyType["Alu-vindue: 732 x 1200"] = 0.54;
+        Assert.Equal((0.54, OverrideLayer.FamilyType), o.GlassLt(glass, "SKN176"));
+        o.GlassElement["w-1"] = 0.49;
+        Assert.Equal((0.49, OverrideLayer.Element), o.GlassLt(glass, "SKN176"));
+    }
+
+    [Fact]
+    public void Family_type_simplify_rule_overrides_the_category()
+    {
+        var o = new OverrideSet();
+        Assert.Equal(SimplifyRule.Faces, o.Rule(SimplifierRules.Default, "OST_Walls", "Basic Wall: X"));
+        o.SimplifyFamilyType["Basic Wall: X"] = SimplifyRule.Exclude;
+        Assert.Equal(SimplifyRule.Exclude, o.Rule(SimplifierRules.Default, "OST_Walls", "Basic Wall: X"));
+    }
+
+    [Theory]
+    [InlineData(0.35, "r350")]
+    [InlineData(0.7, "r700")]
+    [InlineData(1.2, "r1000")]
+    public void Opaque_ids(double r, string id)
+    {
+        Assert.Equal(id, MaterialIds.Opaque(r));
+        Assert.Equal(Math.Min(r, 1), Assert.IsType<OpaqueMaterial>(MaterialIds.Definition(id)).Reflectance, 3);
+    }
+
+    [Fact]
+    public void Resolve_adds_materials_for_override_ids()
+    {
+        var job = new JobDefinition
+        {
+            Surfaces = [new SurfaceDefinition("a", "r350", [[0, 0, 0], [1, 0, 0], [0, 1, 0]]), new SurfaceDefinition("b", "g610", [[0, 0, 0], [1, 0, 0], [0, 1, 0]])],
+        }.Resolve();
+        Assert.Equal(0.35, Assert.IsType<OpaqueMaterial>(job.Materials.Single(m => m.Id == "r350")).Reflectance);
+        Assert.Equal(0.61, Assert.IsType<GlassMaterial>(job.Materials.Single(m => m.Id == "g610")).Lt);
+    }
+}
+
+public class TriangulatorTests
+{
+    private static double Area(IReadOnlyList<Vector3> p, List<int> t)
+    {
+        double a = 0;
+        for (var i = 0; i < t.Count; i += 3)
+        {
+            a += Vector3.Cross(p[t[i + 1]] - p[t[i]], p[t[i + 2]] - p[t[i]]).Length() / 2;
+        }
+
+        return a;
+    }
+
+    [Fact]
+    public void Concave_l_shape_area_is_kept()
+    {
+        Vector3[] l = [new(0, 0, 3), new(4, 0, 3), new(4, 1, 3), new(1, 1, 3), new(1, 4, 3), new(0, 4, 3)];
+        var t = Triangulator.Triangulate(l);
+        Assert.Equal(4 * 3, t.Count);
+        Assert.Equal(7, Area(l, t), 4);
+    }
+
+    [Fact]
+    public void Vertical_wall_with_clockwise_winding()
+    {
+        Vector3[] wall = [new(0, 0, 0), new(0, 0, 2.6f), new(5, 0, 2.6f), new(5, 0, 0)];
+        var t = Triangulator.Triangulate(wall);
+        Assert.Equal(6, t.Count);
+        Assert.Equal(13, Area(wall, t), 3);
+    }
+}

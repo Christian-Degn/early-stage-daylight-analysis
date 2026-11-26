@@ -8,6 +8,7 @@ using QuickDaylight.Core.Geometry;
 using QuickDaylight.Core.Jobs;
 using QuickDaylight.Core.Model;
 using QuickDaylight.Core.Output;
+using QuickDaylight.Core.Materials;
 using QuickDaylight.Core.Simplifier;
 using Surface = QuickDaylight.Core.Geometry.Surface;
 using Zone = QuickDaylight.Core.Model.Zone;
@@ -40,7 +41,8 @@ internal sealed record ExtractedSpace(
 }
 
 /// <summary>Everything Model check, Diagnostics and Run need from one extraction.</summary>
-internal sealed record Extraction(JobDefinition Job, ModelCheckReport Report, List<ExtractedSpace> Spaces);
+/// <param name="Sources">Where each surface of <see cref="Job"/> came from (same order), for the preview.</param>
+internal sealed record Extraction(JobDefinition Job, ModelCheckReport Report, List<ExtractedSpace> Spaces, List<SurfaceSource> Sources);
 
 /// <summary>A glazing element waiting to be assigned to a Space.</summary>
 internal sealed record GlazingProbe(long ElementId, string Label, string Category, Vector3 Centre, Vector3 Normal, double GlassArea);
@@ -57,6 +59,10 @@ internal sealed class Extractor
     private readonly SimplifierRules _rules;
     private readonly ModelCheckReport _report = new();
     private readonly List<Surface> _surfaces = [];
+    private readonly List<SurfaceSource> _sources = [];
+    private readonly Dictionary<long, List<int>> _glassSurfaces = [];
+    private readonly Dictionary<long, string> _exteriorSpaceOf = [];
+    private readonly OverrideSet _overrides;
     private readonly List<GlazingProbe> _probes = [];
     private readonly Dictionary<long, bool> _isGlassMaterial = [];
 
@@ -65,6 +71,7 @@ internal sealed class Extractor
         _host = host;
         _link = link;
         _rules = rules;
+        _overrides = ProjectSettings.Load(host).Overrides;
     }
 
     public static Extraction Run(Document host, LinkedModel link, SimplifierRules? rules = null) =>
@@ -74,7 +81,7 @@ internal sealed class Extractor
     {
         var clock = Stopwatch.StartNew();
         _report.LinkName = _link.Name;
-        _report.NorthAngleDegrees = _link.NorthAngleDegrees();
+        _report.NorthAngleDegrees = _overrides.NorthAngleDegrees ?? _link.NorthAngleDegrees();
         var hostNorth = NorthAngle(_host);
         if (Math.Abs(Normalize(hostNorth - _report.NorthAngleDegrees)) > 0.5)
         {
@@ -104,6 +111,7 @@ internal sealed class Extractor
         ExtractGeometry();
         CheckGenericModels();
         AssignGlazing(spaces);
+        ResolveGlass(spaces);
 
         foreach (var s in spaces.Where(s => s.Enclosed && s.ExteriorGlazing == 0 && !s.UserExcluded))
         {
@@ -127,7 +135,7 @@ internal sealed class Extractor
         };
 
         _report.ExtractionSeconds = clock.Elapsed.TotalSeconds;
-        return new Extraction(job, _report, spaces);
+        return new Extraction(job, _report, spaces, _sources);
     }
 
     private List<ExtractedSpace> ReadSpaces()
@@ -216,6 +224,7 @@ internal sealed class Extractor
             {
                 case GlazingSide.Exterior:
                     byId[zone!.Id].ExteriorGlazing++;
+                    _exteriorSpaceOf[probe.ElementId] = zone.Id;
                     byId[zone.Id].GlassArea += probe.GlassArea;
                     break;
                 case GlazingSide.Interior:
@@ -230,6 +239,21 @@ internal sealed class Extractor
         if (interior > 0)
         {
             _report.Add(IssueSeverity.Info, IssueCode.InteriorGlazing, $"{interior} glazed element(s) with a Space or room on both sides (not counted as windows).");
+        }
+    }
+
+    /// <summary>Glass LT per window: element → family type → the Space's DA_GlassOverride → default.</summary>
+    private void ResolveGlass(List<ExtractedSpace> spaces)
+    {
+        var glassOfSpace = spaces.ToDictionary(s => s.Space.UniqueId, s => SpaceParameters.GetText(s.Space, ParameterSchema.GlassOverride));
+        foreach (var (elementId, indices) in _glassSurfaces)
+        {
+            var spaceGlass = _exteriorSpaceOf.TryGetValue(elementId, out var uid) ? glassOfSpace.GetValueOrDefault(uid) : null;
+            foreach (var i in indices)
+            {
+                var (lt, _) = _overrides.GlassLt(_sources[i], spaceGlass);
+                _surfaces[i] = _surfaces[i] with { MaterialId = MaterialIds.GlassLt(lt) };
+            }
         }
     }
 
@@ -279,7 +303,7 @@ internal sealed class Extractor
             }
 
             var key = RevitConvert.CategoryKey(e);
-            var rule = _rules.For(key);
+            var rule = _overrides.Rule(_rules, key, FamilyName(e));
             try
             {
                 switch (rule)
@@ -335,8 +359,7 @@ internal sealed class Extractor
         {
             foreach (var (pts, normal) in Polygons(face))
             {
-                var surface = new Surface($"{Short(key)}_{e.Id.Value}_{n++}", SimplifierRules.MaterialFor(key, normal, exterior), pts);
-                _surfaces.Add(surface);
+                AddOpaque(new Surface($"{Short(key)}_{e.Id.Value}_{n++}", SimplifierRules.MaterialFor(key, normal, exterior), pts), e, key, family, MaterialName(face.MaterialElementId));
                 triangles += pts.Count - 2;
             }
         }
@@ -361,8 +384,11 @@ internal sealed class Extractor
             return;
         }
 
-        var box = SimplifierRules.Box($"{Short(key)}_{e.Id.Value}", SimplifierRules.MaterialFor(key, Vector3.UnitX), min, max);
-        _surfaces.AddRange(box);
+        foreach (var s in SimplifierRules.Box($"{Short(key)}_{e.Id.Value}", SimplifierRules.MaterialFor(key, Vector3.UnitX), min, max))
+        {
+            AddOpaque(s, e, key, FamilyName(e), "");
+        }
+
         _report.Triangles.Add(Short(key), FamilyName(e), 12);
     }
 
@@ -371,6 +397,7 @@ internal sealed class Extractor
         var geometry = fi.get_Geometry(options);
         var glass = new List<GlassFace>();
         var points = new List<Vector3>();
+        string? glassMaterial = null;
         foreach (var face in Faces(geometry))
         {
             var mesh = face.Triangulate();
@@ -378,6 +405,7 @@ internal sealed class Extractor
             points.AddRange(verts);
             if (face is PlanarFace pf && IsGlass(face.MaterialElementId))
             {
+                glassMaterial ??= MaterialName(face.MaterialElementId);
                 glass.Add(new GlassFace(verts, RevitConvert.M(RevitConvert.M(face.Area)), RevitConvert.V(_link.Transform.OfVector(pf.FaceNormal))));
             }
         }
@@ -397,7 +425,7 @@ internal sealed class Extractor
         if (glass.Count == 0 && isDoor)
         {
             var panel = WindowBuilder.OpaquePanel(name, points, fallback, Core.Materials.Br18.InteriorWall);
-            _surfaces.AddRange(panel);
+            panel.ForEach(s => AddOpaque(s, fi, key, family, ""));
             _report.Triangles.Add("Doors", family, panel.Count * 2);
             return;
         }
@@ -406,13 +434,32 @@ internal sealed class Extractor
         {
             // Opaque panel (e.g. wall or solid infill).
             var panel = WindowBuilder.OpaquePanel(name, points, fallback, Core.Materials.Br18.ExteriorWall);
-            _surfaces.AddRange(panel);
+            panel.ForEach(s => AddOpaque(s, fi, key, family, ""));
             _report.Triangles.Add("CurtainWallPanels", family, panel.Count * 2);
             return;
         }
 
         var window = WindowBuilder.Build(name, glass, points, fallback);
-        _surfaces.AddRange(window.Surfaces);
+        foreach (var s in window.Surfaces)
+        {
+            if (s.MaterialId == Core.Materials.Br18.DefaultGlass)
+            {
+                // Glass LT is resolved once the window is assigned to a Space (DA_GlassOverride).
+                if (!_glassSurfaces.TryGetValue(fi.Id.Value, out var list))
+                {
+                    _glassSurfaces[fi.Id.Value] = list = [];
+                }
+
+                list.Add(_surfaces.Count);
+                _surfaces.Add(s);
+                _sources.Add(new SurfaceSource(fi.UniqueId, fi.Id.Value, key, family, glassMaterial ?? "", Core.Materials.Br18.DefaultGlass, true));
+            }
+            else
+            {
+                AddOpaque(s, fi, key, family, "");
+            }
+        }
+
         _report.Triangles.Add(Short(key), family, window.Surfaces.Count * 2);
         _report.WindowCount++;
 
@@ -448,6 +495,33 @@ internal sealed class Extractor
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /// <summary>Adds an opaque surface; its surface type (BR18 id) is replaced by the resolved reflectance.</summary>
+    private void AddOpaque(Surface surface, Element e, string category, string familyType, string revitMaterial)
+    {
+        var source = new SurfaceSource(e.UniqueId, e.Id.Value, category, familyType, revitMaterial, surface.MaterialId, false);
+        var (reflectance, _) = _overrides.Reflectance(source);
+        _surfaces.Add(surface with { MaterialId = MaterialIds.Opaque(reflectance) });
+        _sources.Add(source);
+    }
+
+    private readonly Dictionary<long, string> _materialNames = [];
+
+    private string MaterialName(ElementId id)
+    {
+        if (id == ElementId.InvalidElementId)
+        {
+            return "";
+        }
+
+        if (!_materialNames.TryGetValue(id.Value, out var name))
+        {
+            name = _link.Document.GetElement(id) is Material m ? m.Name : "";
+            _materialNames[id.Value] = name;
+        }
+
+        return name;
+    }
 
     private bool IsGlass(ElementId materialId)
     {

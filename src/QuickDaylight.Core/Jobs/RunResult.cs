@@ -49,6 +49,9 @@ public sealed record SpaceResult
     public int OwnSdaPercent { get; init; }
     public required double GridSpacing { get; init; }
     public required double GridOriginX { get; init; }
+
+    /// <summary>Rotation of the grid frame (degrees, counter-clockwise from world X). Origin is in that frame.</summary>
+    public double GridAngleDegrees { get; init; }
     public required double GridOriginY { get; init; }
     public required List<PointResult> Points { get; init; }
 }

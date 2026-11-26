@@ -2,6 +2,26 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-26: Phase 4 – preview; grid aligned to each Space
+
+Built in one batch with the grid alignment (one Revit test round).
+
+**Grid alignment**
+- Each Space's sensor grid is rotated to the Space's main wall direction (`GridOrientation.Dominant`, Core: the direction with the most wall length within ±2°, folded into [0°, 90°), refined as the length-weighted mean; within 0.5° of the axes it stays 0). Points are generated in the grid frame (world rotated by −angle about the origin) and stored in world coordinates; `SpaceResult.GridAngleDegrees` and `StoredResult.Angle` carry the angle so heatmaps (AVF and filled regions) follow it.
+- Vejlsøvej: the 10 Spaces of the rotated wing get 45°, the other 40 stay at 0°; their sDA changes by a few points (within run-to-run noise). An L-shaped Space that is half rotated gets one direction (the one with more wall length).
+
+**Preview (brief 6.2) – WPF 3D instead of WebView2 + three.js**
+- **Deviation from the brief:** the 3D view uses WPF's built-in `Viewport3D`. WebView2 (NuGet + a runtime on every PC) and three.js would have to be downloaded and bundled; WPF 3D ships with .NET, handles the ~35,000-triangle Vejlsøvej model, and supports hit testing for click-to-edit. Switching to WebView2 later stays possible because the preview only reads the extraction.
+- Modal window (edits run inside the command's API context). Left drag rotates, right drag pans, wheel zooms, click selects. Modes: *Full model* (grey by reflectance, glass translucent blue by LT) and *Spaces only* (floor plates by category or usage, glass for orientation). Red north arrow from the north angle.
+- **Click a surface:** shows family type, category, Revit material, surface type and the reflectance with the layer it comes from; set a value for this element / family type / Revit material / all surfaces of that type, or reset it. **Click glass:** glass type or LT for this window / family type. **Simplify** per family type: default / faces / box / exclude. **Click a Space** (Spaces only): usage, exclude, glass override (DA_GlassOverride), merge group, written to the Space. Selecting also selects the element in Revit (linked elements by link reference).
+- After each edit the model is re-extracted (≈2 s) and redrawn; the panel shows Spaces, windows, warnings (no windows / not enclosed), number of overrides, triangles per category and the heaviest families. North can be overridden with a number (degrees counter-clockwise) or reset to the linked model's.
+
+**Override layers (brief 3.4)** – `OverrideSet` in Core, stored in the project settings (Extensible Storage):
+- Opaque reflectance: **element → family type → Revit material → surface type → BR18 default.** "Surface type" is the BR18 role (floor, ceiling, interior/exterior wall, frame) rather than the Revit category, because one floor element has both floor and ceiling faces.
+- Glass LT: **element → family type → the Space's DA_GlassOverride → Klar 0.73.** The Space is the one the window is exterior glazing for.
+- Simplification per family type overrides the category rule.
+- Resolved values are encoded in the material id (`r350` = reflectance 0.35, `g610` = glass LT 0.61), so surfaces with the same value share one Radiance material and the job stays self-describing. Checked on Vejlsøvej: same results as with the BR18 ids.
+
 ## 2026-11-25: Heatmap with Revit's analysis display (AVF); results stored in the model; study report
 
 User's decision after the first heatmap test: filled regions did not look good and were slow. The tool is mainly a design tool, so the heatmap is a display, and a report is exported when a study is finished.

@@ -75,6 +75,15 @@ public sealed record JobDefinition
             }
         }
 
+        // Override values are encoded in the material id (r350 = reflectance 0.35, g610 = glass LT 0.61).
+        foreach (var id in job.Surfaces.Select(s => s.Material).Distinct())
+        {
+            if (mats.All(m => m.Id != id) && MaterialIds.Definition(id) is { } def)
+            {
+                mats.Add(def);
+            }
+        }
+
         return job with { Materials = mats };
     }
 

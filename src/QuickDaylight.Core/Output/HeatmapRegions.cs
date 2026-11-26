@@ -34,17 +34,18 @@ public static class HeatmapRegions
     public const double DefaultInset = 0.001;
 
     public static List<BandRegion> Build(SpaceResult space, double inset = DefaultInset) =>
-        Build(space.Points.Select(p => (p.Column, p.Row, p.Da)), space.GridOriginX, space.GridOriginY, space.GridSpacing, inset);
+        Build(space.Points.Select(p => (p.Column, p.Row, p.Da)), space.GridOriginX, space.GridOriginY, space.GridSpacing, inset, space.GridAngleDegrees);
 
-    public static List<BandRegion> Build(IEnumerable<(int Column, int Row, double Da)> cells, double originX, double originY, double spacing, double inset = 0)
+    public static List<BandRegion> Build(IEnumerable<(int Column, int Row, double Da)> cells, double originX, double originY, double spacing, double inset = 0, double angleDegrees = 0)
     {
+        var frame = new Analysis.GridFrame(angleDegrees);
         return cells
             .GroupBy(c => HeatmapBands.ForDaylightAutonomy(c.Da).Index)
             .OrderBy(g => g.Key)
             .Select(g => new BandRegion(
                 HeatmapBands.All[g.Key],
                 Trace(g.Select(c => (c.Column, c.Row)).ToHashSet())
-                    .Select(loop => Inset(loop, inset / spacing).Select(v => new Point2(originX + (v.X * spacing), originY + (v.Y * spacing))).ToList())
+                    .Select(loop => Inset(loop, inset / spacing).Select(v => frame.ToWorld(originX + (v.X * spacing), originY + (v.Y * spacing))).ToList())
                     .ToList()))
             .ToList();
     }

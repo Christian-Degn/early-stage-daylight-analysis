@@ -2,6 +2,7 @@ using System.Text.Json;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using QuickDaylight.Core.Jobs;
+using QuickDaylight.Core.Materials;
 using QuickDaylight.Core.Output;
 
 namespace QuickDaylight.Revit.Model;
@@ -25,6 +26,9 @@ internal sealed record ProjectSettings
 
     /// <summary>Create/update copies of the plan views coloured by DA_Category.</summary>
     public bool CategoryViews { get; init; }
+
+    /// <summary>Material, glass, simplification and north overrides (preview, phase 4).</summary>
+    public OverrideSet Overrides { get; init; } = new();
 
     /// <summary>Run folder of the latest run written to this project (holds results.json and report.txt).</summary>
     public string? LastRunFolder { get; init; }

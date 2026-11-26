@@ -35,6 +35,10 @@ public static class Glass
 
     public static GlassType Default => Types[0];
 
+    /// <summary>A glass type by name (case-insensitive), or null.</summary>
+    public static GlassType? Find(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : Types.FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Converts visible transmittance at normal incidence to Radiance <c>glass</c> transmissivity
     /// (accounts for the two Fresnel interfaces of a refractive index 1.52 pane).
@@ -61,6 +65,10 @@ public static class Br18
     public const string Terrain = "terrain";
     public const string SurroundingBuilding = "surrounding_building";
     public const string DefaultGlass = "glass";
+
+    /// <summary>BR18 default reflectance of a surface type (material id); 0.5 for unknown ids.</summary>
+    public static double DefaultReflectance(string surfaceType) =>
+        DefaultMaterials.OfType<OpaqueMaterial>().FirstOrDefault(m => m.Id == surfaceType)?.Reflectance ?? 0.5;
 
     public static IReadOnlyList<MaterialDefinition> DefaultMaterials { get; } =
     [

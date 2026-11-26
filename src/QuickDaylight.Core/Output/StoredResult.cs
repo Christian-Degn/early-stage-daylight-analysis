@@ -20,6 +20,9 @@ public sealed record StoredResult
     public double OriginX { get; init; }
     public double OriginY { get; init; }
 
+    /// <summary>Grid rotation (degrees); the origin is in the rotated frame.</summary>
+    public double Angle { get; init; }
+
     /// <summary>Height of the sensor plane (metres, host coordinates).</summary>
     public double Z { get; init; }
 
@@ -38,7 +41,8 @@ public sealed record StoredResult
     }
 
     /// <summary>Cell centre in metres.</summary>
-    public Point2 Centre(int column, int row) => new(OriginX + ((column + 0.5) * Spacing), OriginY + ((row + 0.5) * Spacing));
+    public Point2 Centre(int column, int row) =>
+        new Analysis.GridFrame(Angle).ToWorld(OriginX + ((column + 0.5) * Spacing), OriginY + ((row + 0.5) * Spacing));
 
     public static StoredResult From(SpaceResult space, RunResult run) => new()
     {
@@ -50,6 +54,7 @@ public sealed record StoredResult
         Spacing = space.GridSpacing,
         OriginX = space.GridOriginX,
         OriginY = space.GridOriginY,
+        Angle = space.GridAngleDegrees,
         Z = space.Points.Count > 0 ? space.Points[0].Z : 0,
         SdaPercent = space.SdaPercent,
         Category = space.Category.ToString(),
@@ -88,10 +93,11 @@ public static class CellOutlines
     /// the surfaces the AVF heatmap is drawn on, so only the grid cells are coloured. Loops are inset as for filled
     /// regions, so they never touch.
     /// </summary>
-    public static List<CellPatch> Build(IEnumerable<(int Column, int Row)> cells, double originX, double originY, double spacing, double inset = HeatmapRegions.DefaultInset)
+    public static List<CellPatch> Build(IEnumerable<(int Column, int Row)> cells, double originX, double originY, double spacing, double inset = HeatmapRegions.DefaultInset, double angleDegrees = 0)
     {
+        var frame = new Analysis.GridFrame(angleDegrees);
         var loops = HeatmapRegions.Trace(cells.ToHashSet())
-            .Select(l => HeatmapRegions.Inset(l, inset / spacing).Select(v => new Point2(originX + (v.X * spacing), originY + (v.Y * spacing))).ToList())
+            .Select(l => HeatmapRegions.Inset(l, inset / spacing).Select(v => frame.ToWorld(originX + (v.X * spacing), originY + (v.Y * spacing))).ToList())
             .ToList();
         var outers = loops.Where(l => BandRegion.SignedArea(l) > 0).OrderBy(BandRegion.SignedArea).ToList();
         var patches = outers.Select(o => new CellPatch(o, [])).ToList();

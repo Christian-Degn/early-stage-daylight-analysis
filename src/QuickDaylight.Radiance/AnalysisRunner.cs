@@ -143,6 +143,7 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
                 OwnSdaPercent = DaylightMetrics.ToPercent(DaylightMetrics.SpatialDaylightAutonomy(da)),
                 GridSpacing = grid.Spacing,
                 GridOriginX = grid.OriginX,
+                GridAngleDegrees = grid.AngleDegrees,
                 GridOriginY = grid.OriginY,
                 Points = grid.Points.Select((p, k) => new PointResult(p.X, p.Y, p.Z, p.Column, p.Row, Math.Round(da[k], 4))).ToList(),
             });

@@ -133,7 +133,7 @@ internal static class AvfHeatmap
             }
 
             var z = RevitConvert.Ft(r.Z);
-            var patches = CellOutlines.Build(cells.Select(c => (c.Column, c.Row)), r.OriginX, r.OriginY, r.Spacing);
+            var patches = CellOutlines.Build(cells.Select(c => (c.Column, c.Row)), r.OriginX, r.OriginY, r.Spacing, angleDegrees: r.Angle);
             var faces = patches.Select(p => TopFace(p, z)).Where(f => f is not null).Select(f => f!).ToList();
             var perFace = faces.Select(_ => (Uvs: new List<UV>(), Values: new List<ValueAtPoint>())).ToList();
 

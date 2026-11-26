@@ -19,17 +19,26 @@ public abstract class PlannedCommand : IExternalCommand
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class PreviewCommand : PlannedCommand
-{
-    protected override string Feature => "Preview";
-    protected override string Planned => "phase 4";
-}
-
-[Transaction(TransactionMode.Manual)]
 public sealed class SettingsCommand : PlannedCommand
 {
     protected override string Feature => "Settings";
     protected override string Planned => "phase 2, step 2e";
+}
+
+/// <summary>3D preview of the analysis model with click-to-edit (brief section 6.2).</summary>
+[Transaction(TransactionMode.Manual)]
+public sealed class PreviewCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+    {
+        if (ExtractionCommand.Prepare(commandData.Application) is not var (doc, link))
+        {
+            return Result.Cancelled;
+        }
+
+        new QuickDaylight.Revit.Ui.PreviewWindow(commandData.Application, doc, link).ShowDialog();
+        return Result.Succeeded;
+    }
 }
 
 /// <summary>Enables a button also when no document is open.</summary>

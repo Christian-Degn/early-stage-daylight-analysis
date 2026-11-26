@@ -76,6 +76,7 @@ internal sealed class PreviewWindow
     private readonly HashSet<string> _selectedElements = new(StringComparer.Ordinal);
     private readonly HashSet<string> _selectedSpaces = new(StringComparer.Ordinal);
     private ModelVisual3D? _highlight;
+    private readonly ModelVisual3D _spaceBoxes = new();
 
     private Extraction _extraction = null!;
     private List<Vector3> _centroids = [];
@@ -360,43 +361,9 @@ internal sealed class PreviewWindow
             }
         }
 
+        GeometryModel3D? faintWindows = null;
         if (SpacesMode)
         {
-            // Spaces as boxes: solid floor, see-through walls and top, so the windows of each Space are visible.
-            foreach (var byColor in _extraction.Spaces.Where(s => s.Floor is not null).GroupBy(SpaceColor))
-            {
-                var floor = new MeshGeometry3D();
-                var shell = new MeshGeometry3D();
-                var floorOwners = new List<ExtractedSpace>();
-                var shellOwners = new List<ExtractedSpace>();
-                foreach (var s in byColor)
-                {
-                    var z0 = (float)s.FloorZ + 0.02f;
-                    var z1 = (float)(s.FloorZ + BoxHeight(s));
-                    var outline = s.Floor!.Vertices;
-                    var before = floor.Positions.Count / 3;
-                    AddPolygon(floor, outline.Select(p => new Vector3((float)p.X, (float)p.Y, z0)).ToList(), null, 0);
-                    floorOwners.AddRange(Enumerable.Repeat(s, (floor.Positions.Count / 3) - before));
-
-                    before = shell.Positions.Count / 3;
-                    AddPolygon(shell, outline.Select(p => new Vector3((float)p.X, (float)p.Y, z1)).ToList(), null, 0);
-                    for (var i = 0; i < outline.Count; i++)
-                    {
-                        var a = outline[i];
-                        var b = outline[(i + 1) % outline.Count];
-                        AddPolygon(shell, [new((float)a.X, (float)a.Y, z0), new((float)b.X, (float)b.Y, z0), new((float)b.X, (float)b.Y, z1), new((float)a.X, (float)a.Y, z1)], null, 0);
-                    }
-
-                    shellOwners.AddRange(Enumerable.Repeat(s, (shell.Positions.Count / 3) - before));
-                }
-
-                _spaceOfTriangle[floor] = floorOwners;
-                _spaceOfTriangle[shell] = shellOwners;
-                group.Children.Add(new GeometryModel3D(floor, Solid(byColor.Key)) { BackMaterial = Solid(byColor.Key) });
-                var see = Ghost(WColor.FromArgb(70, byColor.Key.R, byColor.Key.G, byColor.Key.B));
-                transparent.Add(new GeometryModel3D(shell, see) { BackMaterial = see });
-            }
-
             // Windows: blue where they count as exterior glazing for a Space, faint grey where they do not.
             var assigned = new MeshGeometry3D();
             var unassigned = new MeshGeometry3D();
@@ -410,7 +377,7 @@ internal sealed class PreviewWindow
 
             group.Children.Add(new GeometryModel3D(assigned, Solid(WColor.FromRgb(40, 110, 230))) { BackMaterial = Solid(WColor.FromRgb(40, 110, 230)) });
             var faint = Ghost(WColor.FromArgb(50, 140, 140, 140));
-            transparent.Add(new GeometryModel3D(unassigned, faint) { BackMaterial = faint });
+            faintWindows = new GeometryModel3D(unassigned, faint) { BackMaterial = faint };
         }
 
         // Transparent last, so what is behind them is drawn first.
@@ -421,8 +388,104 @@ internal sealed class PreviewWindow
 
         group.Children.Add(NorthArrow());
         _scene.Content = group;
+        _scene.Children.Add(_spaceBoxes); // after the opaque windows: the tinted box walls let them show through
+        if (faintWindows is not null)
+        {
+            _scene.Children.Add(new ModelVisual3D { Content = faintWindows }); // after the boxes' solid floors
+        }
+
         BuildLegend();
         UpdateHighlight();
+    }
+
+    /// <summary>Selected Spaces: a colour no category or usage uses (yellow is "Uncertain").</summary>
+    private static readonly WColor SpaceSelectionColor = WColor.FromRgb(200, 40, 200);
+
+    /// <summary>
+    /// Spaces as coloured boxes (Spaces views only): solid floor, walls and top tinted in the category/usage colour,
+    /// so the windows of each Space show through. Each outline is inset 5 cm so neighbouring boxes do not share
+    /// (and flicker on) the same wall plane. Selected Spaces are drawn whole in the selection colour.
+    /// Rebuilt on its own when the selection changes.
+    /// </summary>
+    private void BuildSpaceBoxes()
+    {
+        foreach (var mesh in _spaceOfTriangle.Keys.ToList())
+        {
+            _spaceOfTriangle.Remove(mesh);
+        }
+
+        var group = new Model3DGroup();
+        _spaceBoxes.Content = group;
+        if (!SpacesMode)
+        {
+            return;
+        }
+
+        var opaque = new List<GeometryModel3D>();
+        var transparent = new List<GeometryModel3D>();
+        foreach (var byColor in _extraction.Spaces.Where(s => s.Floor is not null)
+                     .GroupBy(s => _selectedSpaces.Contains(s.Space.UniqueId) ? SpaceSelectionColor : SpaceColor(s)))
+        {
+            var selected = byColor.Key == SpaceSelectionColor;
+            var floor = new MeshGeometry3D();
+            var shell = new MeshGeometry3D();
+            var floorOwners = new List<ExtractedSpace>();
+            var shellOwners = new List<ExtractedSpace>();
+            foreach (var s in byColor)
+            {
+                var outline = s.Floor!.Inset(0.05);
+                if (outline.Count < 3)
+                {
+                    outline = s.Floor.Vertices;
+                }
+
+                var z0 = (float)s.FloorZ + 0.02f;
+                var z1 = (float)(s.FloorZ + BoxHeight(s));
+                var before = floor.Positions.Count / 3;
+                AddPolygon(floor, outline.Select(p => new Vector3((float)p.X, (float)p.Y, z0)).ToList(), null, 0);
+                floorOwners.AddRange(Enumerable.Repeat(s, (floor.Positions.Count / 3) - before));
+
+                before = shell.Positions.Count / 3;
+                AddPolygon(shell, outline.Select(p => new Vector3((float)p.X, (float)p.Y, z1)).ToList(), null, 0);
+                for (var i = 0; i < outline.Count; i++)
+                {
+                    var a = outline[i];
+                    var b = outline[(i + 1) % outline.Count];
+                    AddPolygon(shell, [new((float)a.X, (float)a.Y, z0), new((float)b.X, (float)b.Y, z0), new((float)b.X, (float)b.Y, z1), new((float)a.X, (float)a.Y, z1)], null, 0);
+                }
+
+                shellOwners.AddRange(Enumerable.Repeat(s, (shell.Positions.Count / 3) - before));
+            }
+
+            _spaceOfTriangle[floor] = floorOwners;
+            _spaceOfTriangle[shell] = shellOwners;
+            System.Windows.Media.Media3D.Material floorMaterial = Solid(byColor.Key);
+            var shellColor = WColor.FromArgb((byte)(selected ? 150 : 115), byColor.Key.R, byColor.Key.G, byColor.Key.B);
+            System.Windows.Media.Media3D.Material shellMaterial = Ghost(shellColor);
+            if (selected)
+            {
+                var glow = new MaterialGroup();
+                glow.Children.Add(Ghost(shellColor));
+                glow.Children.Add(new EmissiveMaterial(new SolidColorBrush(WColor.FromArgb(90, byColor.Key.R, byColor.Key.G, byColor.Key.B))));
+                shellMaterial = glow;
+            }
+
+            opaque.Add(new GeometryModel3D(floor, floorMaterial) { BackMaterial = floorMaterial });
+            var shellModel = new GeometryModel3D(shell, shellMaterial) { BackMaterial = shellMaterial };
+            if (selected)
+            {
+                transparent.Add(shellModel); // drawn last, so it is not hidden behind other tinted boxes
+            }
+            else
+            {
+                transparent.Insert(0, shellModel);
+            }
+        }
+
+        foreach (var m in opaque.Concat(transparent))
+        {
+            group.Children.Add(m);
+        }
     }
 
     private void BuildLegend()
@@ -849,16 +912,11 @@ internal sealed class PreviewWindow
             _highlight = null;
         }
 
+        // Selected Spaces are coloured as whole boxes in BuildSpaceBoxes.
+        BuildSpaceBoxes();
+
         var mesh = new MeshGeometry3D();
-        if (_selectedSpaces.Count > 0)
-        {
-            foreach (var s in _extraction.Spaces.Where(s => s.Floor is not null && _selectedSpaces.Contains(s.Space.UniqueId)))
-            {
-                AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)s.FloorZ + 0.06f)).ToList(), null, 0);
-                AddPolygon(mesh, s.Floor!.Vertices.Select(p => new Vector3((float)p.X, (float)p.Y, (float)(s.FloorZ + BoxHeight(s)) + 0.01f)).ToList(), null, 0);
-            }
-        }
-        else if (_selectedElements.Count > 0)
+        if (_selectedElements.Count > 0)
         {
             for (var i = 0; i < _extraction.Sources.Count; i++)
             {

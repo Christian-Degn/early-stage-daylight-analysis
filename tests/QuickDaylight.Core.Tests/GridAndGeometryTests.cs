@@ -82,4 +82,25 @@ public class GridAndGeometryTests
         var (surfaces, _, _) = ShoeboxBuilder.Build(new ShoeboxDefinition { WindowWidth = 0 });
         Assert.DoesNotContain(surfaces, s => s.Name == "glass");
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Inset_moves_l_shape_inward_for_either_orientation(bool clockwise)
+    {
+        // L-shape with a collinear point and a repeated closing vertex.
+        List<Point2> pts = [new(0, 0), new(2, 0), new(4, 0), new(4, 2), new(2, 2), new(2, 4), new(0, 4), new(0, 0)];
+        if (clockwise)
+        {
+            pts.Reverse();
+        }
+
+        var inset = new Polygon2(pts).Inset(0.1);
+        Assert.Equal(7, inset.Count);
+        var poly = new Polygon2(inset);
+        Assert.Equal((4 * 2) + (2 * 2) - (2 * 0.1 * 4) - (2 * 0.1 * 4) + (4 * 0.01) + 0.0, poly.Area, 1);
+        Assert.Contains(inset, p => Math.Abs(p.X - 0.1) < 1e-9 && Math.Abs(p.Y - 0.1) < 1e-9);
+        Assert.Contains(inset, p => Math.Abs(p.X - 1.9) < 1e-9 && Math.Abs(p.Y - 1.9) < 1e-9); // reflex corner moves away from the notch
+        Assert.All(inset, p => Assert.True(new Polygon2(pts).Contains(p)));
+    }
 }

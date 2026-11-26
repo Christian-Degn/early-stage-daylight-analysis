@@ -2,6 +2,13 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-26: Test round result; Space boxes coloured whole
+
+- **Face fix verified:** the new Diagnostics export (`20261126-130353`) has 0 invalid outlines of 17,505 (repeated vertices / crossing edges / zero area); the export before the fix had 3,178 (2,802 walls, 187 floors, 189 roofs).
+- **sDA before vs after the fix** (Live, 50 Spaces, all on the ground floor): mean change +0.3 points, range −17…+12; 18/15/17 Passed/Uncertain/Underperforming vs 18/13/19. Two offline re-runs of the same new job differ by up to 12 points per Space (rooms with 24 grid points: one point = 4 %), so the change is **within Live run-to-run noise**. The missing faces were mostly upper storeys and roofs, which barely shade the ground-floor Spaces. Live noise on small rooms is worth keeping in mind for the template calibration (PLAN-UI).
+- **Run file clean-up works:** 12 run folders, 5.7 MB in all; a run folder is now ~280 KB.
+- **Space boxes (user: "selection seems weird; colour the whole box"):** the whole box is now tinted in the category/usage colour (walls and top alpha 115, floor solid), and a selected Space is drawn whole in **magenta** – the old yellow highlight was the same colour as *Uncertain* and only covered floor and top. Each box outline is inset 5 cm (`Polygon2.Inset`, Core) so neighbouring Spaces do not share a wall plane (flicker, picking the neighbour). Selection redraws only the boxes.
+
 ## 2026-11-26: Missing surfaces fixed; run files cleaned up; preview round 2
 
 - **Bug: faces read with edges in the wrong order.** Planar faces with one loop were read by tessellating each `Edge` in its own direction, which is not always the loop direction. Outlines collapsed or got the wrong shape for 2,788 of 12,292 wall faces, 187 of 1,431 floor faces and 187 of 862 roof faces on Vejlsøvej (seen as missing surfaces in the preview, and also missing in Radiance – light leaks, optimistic results). Now read from `Face.GetEdgesAsCurveLoops()` (curves oriented head-to-tail). **Safety net:** every outline is checked (`PolygonCheck`, Core: no repeated vertices, no crossing edges, non-zero area); an invalid one is triangulated by Revit instead and counted in Model check. Results from before this fix should be re-run.

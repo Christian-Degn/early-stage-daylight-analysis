@@ -57,6 +57,69 @@ public sealed class Polygon2
         return inside;
     }
 
+    /// <summary>
+    /// The outline moved inward by <paramref name="distance"/> (each edge offset along its inward normal,
+    /// corners mitred, miter capped at 3 × distance). For display: keeps neighbouring boxes apart.
+    /// Zero-length edges are dropped first.
+    /// </summary>
+    public IReadOnlyList<Point2> Inset(double distance)
+    {
+        var v = new List<Point2>();
+        foreach (var p in Vertices)
+        {
+            if (v.Count == 0 || Math.Abs(p.X - v[^1].X) + Math.Abs(p.Y - v[^1].Y) > 1e-9)
+            {
+                v.Add(p);
+            }
+        }
+
+        if (v.Count > 1 && Math.Abs(v[0].X - v[^1].X) + Math.Abs(v[0].Y - v[^1].Y) <= 1e-9)
+        {
+            v.RemoveAt(v.Count - 1);
+        }
+
+        if (v.Count < 3 || distance == 0)
+        {
+            return v;
+        }
+
+        double signed = 0;
+        for (int i = 0, j = v.Count - 1; i < v.Count; j = i++)
+        {
+            signed += (v[j].X * v[i].Y) - (v[i].X * v[j].Y);
+        }
+
+        var ccw = signed > 0;
+        (double X, double Y) InwardNormal(Point2 a, Point2 b)
+        {
+            double dx = b.X - a.X, dy = b.Y - a.Y, len = Math.Sqrt((dx * dx) + (dy * dy));
+            return ccw ? (-dy / len, dx / len) : (dy / len, -dx / len);
+        }
+
+        var result = new List<Point2>(v.Count);
+        for (var i = 0; i < v.Count; i++)
+        {
+            var prev = v[(i + v.Count - 1) % v.Count];
+            var cur = v[i];
+            var next = v[(i + 1) % v.Count];
+            var n1 = InwardNormal(prev, cur);
+            var n2 = InwardNormal(cur, next);
+            double mx = n1.X + n2.X, my = n1.Y + n2.Y;
+            var dot = (mx * n1.X) + (my * n1.Y); // = 1 + cos(angle between normals)
+            if (dot < 1e-6)
+            {
+                // Hairpin: the two edges fold back on each other; move along the first normal.
+                result.Add(new Point2(cur.X + (n1.X * distance), cur.Y + (n1.Y * distance)));
+                continue;
+            }
+
+            var scale = Math.Min(distance / dot, 3 * distance / Math.Sqrt((mx * mx) + (my * my)));
+            result.Add(new Point2(cur.X + (mx * scale), cur.Y + (my * scale)));
+        }
+
+        return result;
+    }
+
     /// <summary>Shortest distance from <paramref name="p"/> to the polygon boundary.</summary>
     public double DistanceToBoundary(Point2 p)
     {

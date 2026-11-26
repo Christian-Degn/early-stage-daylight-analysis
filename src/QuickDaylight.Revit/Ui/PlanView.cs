@@ -18,8 +18,18 @@ internal sealed record PlanRoom(string Id, string Number, string Name, Polygon2 
     public string Label => $"{Number} {Name}".Trim();
 }
 
-/// <summary>What the plan of one level shows: rooms and their counted windows (as plan segments), metres.</summary>
-internal sealed record PlanData(string LevelId, string LevelName, List<PlanRoom> Rooms, List<(Point2 A, Point2 B)> Windows, double NorthAngleDegrees);
+/// <summary>
+/// What the plan of one level shows (metres): rooms, their counted windows (as plan segments), and the building
+/// around them as a horizontal section through the analysis model (<see cref="Context"/> opaque, <see cref="ContextGlass"/> glass).
+/// </summary>
+internal sealed record PlanData(
+    string LevelId,
+    string LevelName,
+    List<PlanRoom> Rooms,
+    List<(Point2 A, Point2 B)> Windows,
+    double NorthAngleDegrees,
+    List<(Point2 A, Point2 B)> Context,
+    List<(Point2 A, Point2 B)> ContextGlass);
 
 internal enum PlanMode
 {
@@ -38,7 +48,9 @@ internal enum PlanMode
 internal sealed class PlanView : FrameworkElement
 {
     private static readonly Brush Background = Theme.Brush(Theme.GhostWhite);
-    private static readonly Pen Outline = Freeze(new Pen(Theme.Brush(Theme.Feldgrau), 1));
+    private static readonly Pen Outline = Freeze(new Pen(Theme.Brush(Theme.DarkElectricBlue), 0.75));
+    private static readonly Pen ContextPen = Freeze(new Pen(Theme.Brush(Theme.DarkSlate), 1.3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+    private static readonly Pen ContextGlassPen = Freeze(new Pen(Theme.Brush(WColor.FromRgb(120, 170, 210)), 1.3));
     private static readonly Pen SelectedOutline = Freeze(new Pen(Theme.Brush(Theme.LightTaupe), 3));
     // Windows as a plan symbol (dark frame, light glass line), so they stand out from the blue heatmap bands.
     private static readonly Pen WindowPen = Freeze(new Pen(Theme.Brush(Theme.DarkSlate), 4.5) { StartLineCap = PenLineCap.Flat, EndLineCap = PenLineCap.Flat });
@@ -101,12 +113,14 @@ internal sealed class PlanView : FrameworkElement
 
     public void Fit()
     {
-        if (_data is null || _data.Rooms.Count == 0 || ActualWidth < 1)
+        if (_data is null || (_data.Rooms.Count == 0 && _data.Context.Count == 0) || ActualWidth < 1)
         {
             return;
         }
 
-        var xs = _data.Rooms.SelectMany(r => r.Outline.Vertices).ToList();
+        var xs = _data.Rooms.SelectMany(r => r.Outline.Vertices)
+            .Concat(_data.Context.SelectMany(s => new[] { s.A, s.B }))
+            .ToList();
         double x0 = xs.Min(p => p.X), x1 = xs.Max(p => p.X), y0 = xs.Min(p => p.Y), y1 = xs.Max(p => p.Y);
         var margin = 40.0;
         _scale = Math.Min((ActualWidth - (2 * margin)) / Math.Max(1, x1 - x0), (ActualHeight - (2 * margin)) / Math.Max(1, y1 - y0));
@@ -230,6 +244,10 @@ internal sealed class PlanView : FrameworkElement
             dc.Pop();
         }
 
+        // The building around the rooms: walls, columns and glass cut at about 1 m above the floor.
+        DrawSegments(dc, _data.ContextGlass, ContextGlassPen);
+        DrawSegments(dc, _data.Context, ContextPen);
+
         foreach (var room in _data.Rooms)
         {
             var selected = Selected.Contains(room.Id);
@@ -259,6 +277,27 @@ internal sealed class PlanView : FrameworkElement
         {
             dc.DrawRectangle(SelectedFill, BandPen, _band);
         }
+    }
+
+    private void DrawSegments(DrawingContext dc, List<(Point2 A, Point2 B)> segments, Pen pen)
+    {
+        if (segments.Count == 0)
+        {
+            return;
+        }
+
+        var g = new StreamGeometry();
+        using (var ctx = g.Open())
+        {
+            foreach (var (a, b) in segments)
+            {
+                ctx.BeginFigure(ToScreen(a), false, false);
+                ctx.LineTo(ToScreen(b), true, false);
+            }
+        }
+
+        g.Freeze();
+        dc.DrawGeometry(null, pen, g);
     }
 
     private void DrawLabel(DrawingContext dc, PlanRoom room)

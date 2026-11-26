@@ -389,7 +389,24 @@ internal sealed partial class DaylightWindow
             }
         }
 
-        return new PlanData(level.Id, level.Name, rooms, windows, _extraction.Report.NorthAngleDegrees);
+        // The building around the rooms: a horizontal section through the whole analysis model at ~1 m above the floor.
+        var floorZ = spaces.Count > 0 ? spaces.Min(s => s.FloorZ) : level.Elevation * 0.3048; // ProjectElevation is in feet
+        var cutZ = floorZ + PlanSection.DefaultCutHeight;
+        var context = new List<(Point2, Point2)>();
+        var contextGlass = new List<(Point2, Point2)>();
+        for (var i = 0; i < _extraction.Job.Surfaces.Count; i++)
+        {
+            var v = _extraction.Job.Surfaces[i].Vertices;
+            if (v.Min(p => p[2]) > cutZ || v.Max(p => p[2]) < cutZ)
+            {
+                continue;
+            }
+
+            var cut = PlanSection.Cut(v.Select(p => new System.Numerics.Vector3((float)p[0], (float)p[1], (float)p[2])).ToList(), cutZ);
+            (_extraction.Sources[i].IsGlass ? contextGlass : context).AddRange(cut);
+        }
+
+        return new PlanData(level.Id, level.Name, rooms, windows, _extraction.Report.NorthAngleDegrees, context, contextGlass);
     }
 
     private void RefreshPlan(bool fit)

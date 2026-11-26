@@ -33,5 +33,6 @@ Read these first: `docs/BRIEF.md` (the brief), `docs/DECISIONS.md` (every decisi
 
 - Phases 0–4 built and tested in Revit 2026 on the Vejlsøvej VENT copy (Spaces are the zones; the linked ARK model gives the geometry; results written to Space parameters; AVF heatmap; report export; preview with click-to-edit).
 - Tested 2026-11-26: face fix verified (0 invalid outlines), sDA change within Live noise, run clean-up works. Space boxes now coloured whole with a magenta selection (not yet tested in Revit).
-- **Next:** implement `docs/PLAN-UI.md` (local result store + level-based runs → one modal window with 3D/2D viewport, tabs and Early stage / Documentation templates → ARK design mode that writes nothing to the model), then calibrate the Documentation template on the reference projects (Viby Bakke, Real Bright II, 2025.396).
+- Built, not yet tested in Revit: PLAN-UI step 1 (local result store `%LOCALAPPDATA%\QuickDaylight\projects\<CreationGUID>\`, level scope and run name in the Run dialog, change column in the report).
+- **Next:** continue `docs/PLAN-UI.md` (local result store + level-based runs → one modal window with 3D/2D viewport, tabs and Early stage / Documentation templates → ARK design mode that writes nothing to the model), then calibrate the Documentation template on the reference projects (Viby Bakke, Real Bright II, 2025.396).
 - Open items: ground reflectance 0.20 vs 0.10 (user to decide); heatmap band colours provisional; code signing certificate postponed; Accelerad/OptiX licence check before phase 5.

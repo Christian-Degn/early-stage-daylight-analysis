@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-26: PLAN-UI step 1 – local result store and level-based runs
+
+- **Local result store** (`Core/Store/ResultStore`, Revit `LocalStore`): `%LOCALAPPDATA%\QuickDaylight\projects\<key>\` with `model.json` (title, path, last used), `latest.json` (latest result per room, with its point results – kept even when its run is pruned) and `runs\<run id>.json` (compact: per room sDA, category, level, usage, area and cells as in `StoredResult`, ≈ the size of the model storage).
+- **Model key = `Document.CreationGUID`** instead of "ProjectInformation UniqueId + path" from the plan: Revit's own id for "this document since it was created", kept by copies, Save As and local copies of a central model, and nothing is written to the model. A document without one falls back to a hash of the path.
+- **Retention:** the newest 20 unnamed runs per model; named runs are kept until deleted; pruned when a run is saved (not at add-in start – no work at startup). "Manage results" (list/delete) comes with the window (step 2).
+- **Run dialog:** new scope "On level: [level (n)]" next to "all" and "selected"; the active plan view's level is suggested. Only that level's Spaces (plus their merge groups) are analysed; the whole building is still the geometry. Optional **run name** (design option).
+- **Report:** a "Change since its previous run" column per Space ("47 % → 58 % (+11)", or "new"), from the store's latest result for that room, so it compares across levels and runs. In the VENT model results are still written to the Spaces as before; the store is written in addition. A store failure is reported and never stops the run.
+
 ## 2026-11-26: Test round result; Space boxes coloured whole
 
 - **Face fix verified:** the new Diagnostics export (`20261126-130353`) has 0 invalid outlines of 17,505 (repeated vertices / crossing edges / zero area); the export before the fix had 3,178 (2,802 walls, 187 floors, 189 roofs).

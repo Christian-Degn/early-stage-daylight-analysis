@@ -9,6 +9,7 @@ using Autodesk.Revit.UI;
 using QuickDaylight.Core.Analysis;
 using QuickDaylight.Core.Jobs;
 using QuickDaylight.Core.Output;
+using QuickDaylight.Core.Store;
 using QuickDaylight.Radiance;
 using QuickDaylight.Revit.Model;
 using QuickDaylight.Revit.Ui;
@@ -64,19 +65,33 @@ public abstract class RunCommandBase : IExternalCommand
             .Select(v => new PlanViewChoice(v.UniqueId, $"{v.GenLevel.Name}  –  {v.Name}", settings.PlanViews.Contains(v.UniqueId)))
             .ToList();
 
+        // Levels with Spaces in the default scope; the active plan view's level is suggested.
+        var levelOf = extraction.Spaces.ToDictionary(s => s.Space.UniqueId, s => doc.GetElement(s.Space.LevelId) as Level);
+        var levels = extraction.Spaces.Where(s => s.Analysable && defaultFilter(s))
+            .GroupBy(s => levelOf[s.Space.UniqueId])
+            .Where(g => g.Key is not null)
+            .OrderBy(g => g.Key!.ProjectElevation)
+            .Select(g => new LevelChoice(g.Key!.UniqueId, g.Key.Name, g.Count()))
+            .ToList();
+        var suggested = (uiapp.ActiveUIDocument.ActiveView as ViewPlan)?.GenLevel?.UniqueId;
+
         var choices = RunDialog.Show(
             uiapp,
             Preset.Name,
             $"{defaultLabel} ({defaultScope.Count(s => s.Analysable)})",
             selectedScope.Count,
             settings,
-            views);
+            views,
+            levels,
+            suggested);
         if (choices is null)
         {
             return Result.Cancelled;
         }
 
-        var scope = choices.SelectedOnly ? selectedScope : defaultScope;
+        var scope = choices.SelectedOnly ? selectedScope
+            : choices.Level is { } levelId ? WithGroups(extraction.Spaces, extraction.Spaces.Where(s => defaultFilter(s) && levelOf[s.Space.UniqueId]?.UniqueId == levelId).Select(s => s.Space.UniqueId).ToHashSet())
+            : defaultScope;
         var toRun = scope.Where(s => s.Analysable).Select(s => s.Space.UniqueId).ToHashSet();
         if (toRun.Count == 0)
         {
@@ -95,7 +110,9 @@ public abstract class RunCommandBase : IExternalCommand
         // Spaces in scope that are not analysed get their results cleared and a status with the reason.
         var notAnalysed = scope.Where(s => !s.Analysable).Select(s => (s.Space.UniqueId, Status: s.Enclosed ? SpaceStatus.Excluded : SpaceStatus.Warning, Reason: Reason(s))).ToList();
 
-        var writer = new ResultWriter(doc, choices, notAnalysed, extraction.Report.ExtractionSeconds, Preset.Name);
+        var levelNames = levelOf.ToDictionary(kv => kv.Key, kv => kv.Value?.Name ?? "");
+        var runLevel = choices.Level is null ? "" : levels.First(l => l.UniqueId == choices.Level).Name;
+        var writer = new ResultWriter(doc, choices, notAnalysed, extraction.Report.ExtractionSeconds, Preset.Name, levelNames, runLevel);
         writer.Event = ExternalEvent.Create(writer);
         _running = writer;
         writer.Start(uiapp, job);
@@ -170,10 +187,16 @@ internal sealed class ResultWriter : IExternalEventHandler
     private string? _error;
     private bool _cancelled;
     private readonly string _preset;
+    private readonly Dictionary<string, string> _levelNames;
+    private readonly string _runLevel;
     private int _spaceCount;
+    private Dictionary<string, RoomChange> _changes = [];
+    private string? _storeError;
 
-    public ResultWriter(Document doc, RunChoices choices, List<(string, string, string)> notAnalysed, double extractionSeconds, string preset)
+    public ResultWriter(Document doc, RunChoices choices, List<(string, string, string)> notAnalysed, double extractionSeconds, string preset, Dictionary<string, string> levelNames, string runLevel)
     {
+        _levelNames = levelNames;
+        _runLevel = runLevel;
         _doc = doc;
         _choices = choices;
         _notAnalysed = notAnalysed;
@@ -341,6 +364,7 @@ internal sealed class ResultWriter : IExternalEventHandler
             }
 
             var run = RunResult.Load(Path.Combine(_runFolder, "results.json"));
+            SaveToStore(run);
             string report;
             try
             {
@@ -372,6 +396,33 @@ internal sealed class ResultWriter : IExternalEventHandler
         finally
         {
             RunCommandBase.Finished();
+        }
+    }
+
+    /// <summary>Keeps the run in the local result store (no data in the model); a failure here never stops the run.</summary>
+    private void SaveToStore(RunResult run)
+    {
+        try
+        {
+            var store = LocalStore.For(_doc);
+            var stored = new StoredRun
+            {
+                RunId = run.RunId,
+                Started = run.Started,
+                Name = _choices.RunName,
+                Preset = run.Preset,
+                Engine = run.Engine,
+                RadianceParameters = run.RadianceParameters,
+                GridSpacing = run.GridSpacing,
+                WeatherFile = run.WeatherFile,
+                Level = _runLevel,
+                Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, _levelNames.GetValueOrDefault(s.Id, ""))).ToList(),
+            };
+            _changes = store.Save(stored, LocalStore.ModelInfo(_doc)).ToDictionary(c => c.Id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _storeError = ex.Message;
         }
     }
 
@@ -497,11 +548,23 @@ internal sealed class ResultWriter : IExternalEventHandler
         }
 
         sb.AppendLine($"Run folder: {_runFolder}");
+        if (_runLevel.Length > 0 || _choices.RunName is not null)
+        {
+            sb.AppendLine($"Level: {(_runLevel.Length > 0 ? _runLevel : "–")}   Run name: {_choices.RunName ?? "–"}");
+        }
+
+        if (_storeError is not null)
+        {
+            sb.AppendLine($"⚠ The run could not be kept in the local result store: {_storeError}");
+        }
+
         sb.AppendLine();
+        sb.AppendLine($"  {"Space",-36} {"sDA",5}  {"Category",-16} {"Usage",-11} Change since its previous run");
         foreach (var s in run.Spaces.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
             var group = s.Group is null ? "" : $"   zone {s.Group} (own {s.OwnSdaPercent}%)";
-            sb.AppendLine($"  {s.Name,-36} {s.SdaPercent,4}%  {s.Category,-16} {s.Usage}{group}");
+            var change = _changes.TryGetValue(s.Id, out var c) ? c.Text : "";
+            sb.AppendLine($"  {s.Name,-36} {s.SdaPercent,4}%  {s.Category,-16} {s.Usage,-11} {change}{group}");
         }
 
         foreach (var (uid, status, reason) in _notAnalysed.OrderBy(n => n.Reason))

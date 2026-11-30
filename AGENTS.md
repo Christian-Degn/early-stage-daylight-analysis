@@ -8,7 +8,7 @@ Read these first:
 
 - `docs/BRIEF.md` – the original brief. It was written for Claude Code; read "you" as the coding agent.
 - `docs/DECISIONS.md` – every decision not in the brief, **newest first**. The newest entries describe the current design.
-- `docs/PLAN-UI.md` – the agreed UI plan (steps 1–2 are tested, step 3 is implemented and awaits a Revit test).
+- `docs/PLAN-UI.md` – the agreed UI plan (steps 1–2 are tested, step 3 has a partial Revit check).
 - `docs/VALIDATION.md`, `README.md` – validation approach, build and run.
 
 ## Working rules (from the user)
@@ -35,8 +35,7 @@ Read these first:
   CI (`.github/workflows/build.yml`, Windows) must pass.
 - **Data rules:** the bundled weather file `resources/weather/DRY_2001-2010.epw` and the logo
   `resources/INGENIOERNE-logo-negativ.svg` are internal to the company – never copy them anywhere outside the repo.
-  Never copy client models (`.rvt`) or their exported data (`job.json`, results) into the repo. Radiance/Accelerad
-  binaries are fetched by `tools/fetch-binaries.ps1`, never committed.
+  Never copy client models (`.rvt`) or their exported data (`job.json`, results) into the repo. Radiance and the optional separate Accelerad runtime are prepared by `tools/fetch-binaries.ps1`, never committed.
 
 ## Environments
 
@@ -137,19 +136,19 @@ The stale-result fix (commit `57882da`) was tested in Revit 2026 on 2026-11-30. 
 saved fingerprints for all 50 Spaces; the building fingerprint changed between runs, with all room fingerprints
 unchanged. The user completed the heatmap and Documentation checks. No add-in exception was found in the journal.
 
-**PLAN-UI step 3 implemented; Revit test pending:** ARK mode uses the host Rooms and geometry when there is no
-loaded room-bearing link. The active view phase is used when available, otherwise the final phase. Room settings,
-material overrides and results are local. Report export uses the local results and renders plans without Revit
-model writes.
+**PLAN-UI step 3:** Revit 2026 ran the ARK ground floor with both templates and saved fingerprints for all
+20 Rooms. VENT opened and saved its window state. Revit follow-up: confirm ARK material edits invalidate the
+heatmap without adding an Undo entry and confirm the report export if not already checked.
+
+**Phase 5 implemented and checked offline:** Accelerad/OptiX traced synthetic and local diagnostic jobs on an
+RTX 2000 Ada laptop with driver 556.12. Tested GPU output against CPU and exercised Auto fallback with an
+injected GPU runtime failure. The separate Accelerad runtime is installed locally. See `docs/VALIDATION.md`.
 
 ## Next tasks (in order)
 
-1. Read the ARK and VENT test round results when the user says "done"; fix any issues it reveals.
-2. **Phase 5 – Accelerad/OptiX GPU backend.** The user prioritised GPU support ahead of Documentation-template
-   calibration on 2026-11-30. Check the Accelerad and NVIDIA OptiX licences before bundling. Implement engine
-   selection, the GPU self-test, CPU fallback and GPU/CPU comparison as specified in the brief. Start with the
-   existing CPU reference and validation fixtures.
-3. **Calibrate the Documentation template** against Grasshopper/Honeybee and LightStanza results on the
+1. Test the GPU-enabled build from **Dagslys** in Revit and review engine choice, execution time and sDA. Include
+   the remaining ARK material override and Undo checks in that round.
+2. **Calibrate the Documentation template** against Grasshopper/Honeybee and LightStanza results on the
    reference projects (Viby Bakke, Real Bright II, 2025.396); the user provides the results. Record comparisons
    in `docs/VALIDATION.md` and decisions in `docs/DECISIONS.md`.
-4. Remaining decisions: ground reflectance 0.20 vs 0.10; final heatmap band colours; code-signing certificate.
+3. Remaining decisions: ground reflectance 0.20 vs 0.10; final heatmap band colours; code-signing certificate.

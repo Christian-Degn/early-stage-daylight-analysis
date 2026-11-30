@@ -22,6 +22,8 @@ public sealed record JobDefinition
     /// <summary>Angle from project north (+Y) to true north, degrees, counter-clockwise positive (seen from above).</summary>
     public double NorthAngleDegrees { get; init; }
 
+    public RayEngineMode EngineMode { get; init; } = RayEngineMode.Auto;
+
     public string Preset { get; init; } = Jobs.Preset.Live.Name;
 
     /// <summary>Overrides the preset's Radiance parameters (e.g. "-ab 3 -ad 2048 -lw 5e-4").</summary>

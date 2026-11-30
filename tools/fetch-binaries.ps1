@@ -1,17 +1,30 @@
 <#
 .SYNOPSIS
-    Downloads pinned versions of Radiance (and later Accelerad) into bin/radiance and bin/accelerad.
+    Downloads pinned Radiance and optionally a separate local Accelerad installation.
 
 .DESCRIPTION
     The binaries are not committed to git (brief section 7). Each download is checked against a pinned
-    SHA256. Accelerad is added in phase 5, after checking its and NVIDIA OptiX's licence terms.
+    SHA256. Accelerad is extracted from the upstream installer without registering a system installation.
+    Its runtime and licence stay under LOCALAPPDATA, outside the add-in package.
 
 .PARAMETER Force
     Re-download even if the target folder already exists.
+
+.PARAMETER Accelerad
+    Also prepare the opt-in Accelerad 0.7 beta runtime for the current Windows user.
+
+.PARAMETER SevenZipExecutable
+    Full 7-Zip console executable (7z.exe) for extracting the upstream NSIS installer.
+
+.PARAMETER AcceleradInstaller
+    Optional local copy of the pinned Accelerad installer, checked against the same SHA256.
 #>
 [CmdletBinding()]
 param(
-    [switch]$Force
+    [switch]$Force,
+    [switch]$Accelerad,
+    [string]$SevenZipExecutable = (Join-Path $env:ProgramFiles '7-Zip\7z.exe'),
+    [string]$AcceleradInstaller
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,3 +83,56 @@ function Install-Package($pkg) {
 }
 
 Install-Package $radiance
+
+
+if ($Accelerad) {
+    $install = Join-Path $env:LOCALAPPDATA 'QuickDaylight\accelerad'
+    $exeMarker = 'bin\accelerad_rcontrib.exe'
+    $ptxMarker = 'lib\rcontrib.ptx'
+    if ((Test-Path -LiteralPath (Join-Path $install $exeMarker)) -and
+        (Test-Path -LiteralPath (Join-Path $install $ptxMarker)) -and -not $Force) {
+        Write-Host "Accelerad: already installed in $install"
+        return
+    }
+
+    if (-not (Test-Path -LiteralPath $SevenZipExecutable -PathType Leaf)) {
+        throw 'Supply -SevenZipExecutable pointing to the full 7z.exe, which supports NSIS extraction.'
+    }
+
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $staging = Join-Path $tempRoot ('quickdaylight-accelerad-' + [Guid]::NewGuid().ToString('N'))
+    $package = Join-Path $staging 'Accelerad_07_beta_win64.exe'
+    $payload = Join-Path $staging 'payload'
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    try {
+        $url = 'https://github.com/nljones/Accelerad/releases/download/Accelerad_07_beta/Accelerad_07_beta_win64.exe'
+        $expected = '5341fb91e5b534285baeef4472217a5ec50080707d02dc73234940912fc20bf3'
+        if ($AcceleradInstaller) {
+            Copy-Item -LiteralPath $AcceleradInstaller -Destination $package
+        }
+        else {
+            Invoke-WebRequest -Uri $url -OutFile $package
+        }
+        $actual = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+        if ($actual -ne $expected) { throw "Accelerad checksum mismatch. Expected $expected, got $actual." }
+
+        & $SevenZipExecutable x $package "-o$payload" -y | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $payload $exeMarker)) -or
+            -not (Test-Path -LiteralPath (Join-Path $payload $ptxMarker))) {
+            throw 'The upstream Accelerad package could not be extracted.'
+        }
+
+        New-Item -ItemType Directory -Force -Path $install | Out-Null
+        foreach ($entry in 'bin', 'lib', 'Accelerad_EULA.rtf', 'README.pdf') {
+            Copy-Item -LiteralPath (Join-Path $payload $entry) -Destination $install -Recurse -Force
+        }
+        Write-Host "Accelerad: installed separately in $install"
+    }
+    finally {
+        $resolved = (Resolve-Path -LiteralPath $staging).Path
+        if ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+            (Split-Path $resolved -Leaf).StartsWith('quickdaylight-accelerad-', [StringComparison]::Ordinal)) {
+            Remove-Item -LiteralPath $resolved -Recurse -Force
+        }
+    }
+}

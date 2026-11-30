@@ -5,4 +5,25 @@ Comparison of quick sDA against verified Honeybee results (brief section 11). Ge
 Per Space: quick sDA, verified sDA, difference (percentage points), category match, runtime.
 Key metric: **false passes**, Spaces that pass in the quick run but fail in the verified calculation.
 
-_No results yet._
+_Honeybee and LightStanza calibration results are pending._
+
+
+## Accelerad/OptiX comparison (2026-11-30)
+
+Windows, NVIDIA RTX 2000 Ada Laptop GPU, driver 556.12, Accelerad 0.7 beta. Radiance CPU 6.0.3 was the
+reference. Both engines used the same default shoebox, weather, hours, sensor grid and Radiance parameters.
+Wall-clock totals include the startup GPU self-test. These are observed single-run results. Stochastic ray sampling
+can change the exact values.
+
+| Preset | Points | CPU sDA | GPU sDA | CPU total | GPU total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Live | 60 | 87% | 85% | 0.32 s | 5.45 s |
+| Verify | 240 | 88% | 90% | 0.71 s | 5.65 s |
+
+Both engines returned Passed on both shoebox presets. GPU startup dominates this small fixture. A separate local
+building diagnostic showed a speedup on the finer grid. The model and its exported results are retained locally.
+
+To repeat the automated shoebox comparison on an Accelerad workstation, set `QUICKDAYLIGHT_TEST_GPU=1` and
+run the Radiance tests. The test verifies that the Worker reports GPU, the sDA differs by at most 8 percentage
+points, the category matches, and the mean absolute point DA difference is at most 0.05. A missing runtime and
+an injected runtime error were also tested: Auto fell back to CPU, and Force GPU returned an error.

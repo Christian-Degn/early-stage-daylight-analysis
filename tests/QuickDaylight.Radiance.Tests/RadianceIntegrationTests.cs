@@ -82,7 +82,22 @@ public sealed class RadianceIntegrationTests : IDisposable
         Assert.True(dark.Points.Average(p => p.Da) < reference.Points.Average(p => p.Da));
     }
 
-    private async Task<RunResult> Run(ShoeboxDefinition box)
+    [AcceleradFact]
+    public async Task Accelerad_matches_cpu_on_shoebox()
+    {
+        var cpu = await Run(new ShoeboxDefinition());
+        var gpu = await Run(new ShoeboxDefinition(), RayEngineMode.Gpu);
+        var expected = Assert.Single(cpu.Spaces);
+        var actual = Assert.Single(gpu.Spaces);
+
+        Assert.Equal("GPU", gpu.Engine);
+        Assert.Equal(expected.Points.Count, actual.Points.Count);
+        Assert.Equal(expected.Category, actual.Category);
+        Assert.InRange(Math.Abs(expected.SdaPercent - actual.SdaPercent), 0, 8);
+        Assert.InRange(expected.Points.Zip(actual.Points).Average(p => Math.Abs(p.First.Da - p.Second.Da)), 0, 0.05);
+    }
+
+    private async Task<RunResult> Run(ShoeboxDefinition box, RayEngineMode engine = RayEngineMode.Cpu)
     {
         var runner = new AnalysisRunner(RadianceInstall.Find(), new RunOptions
         {
@@ -90,7 +105,7 @@ public sealed class RadianceIntegrationTests : IDisposable
             CacheDir = Path.Combine(temp, "cache"),
             DefaultWeatherFile = DryEpw,
         });
-        var (result, folder) = await runner.RunAsync(new JobDefinition { Name = "test", Shoebox = box });
+        var (result, folder) = await runner.RunAsync(new JobDefinition { Name = "test", Shoebox = box, EngineMode = engine });
         Assert.True(File.Exists(Path.Combine(folder, "results.json")));
         return result;
     }
@@ -111,5 +126,17 @@ public sealed class RadianceIntegrationTests : IDisposable
         }
 
         throw new ArgumentOutOfRangeException(nameof(patch));
+    }
+}
+
+/// <summary>Opt-in hardware coverage. A configured runtime must succeed on the test workstation.</summary>
+internal sealed class AcceleradFactAttribute : FactAttribute
+{
+    public AcceleradFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("QUICKDAYLIGHT_TEST_GPU") != "1")
+        {
+            Skip = "Set QUICKDAYLIGHT_TEST_GPU=1 on a workstation with Accelerad and a compatible NVIDIA driver.";
+        }
     }
 }

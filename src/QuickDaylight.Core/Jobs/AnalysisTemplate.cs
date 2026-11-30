@@ -12,6 +12,7 @@ public sealed record AnalysisSettings
 {
     /// <summary>Name of the template the values started from.</summary>
     public string Template { get; init; } = AnalysisTemplate.EarlyStageName;
+    public RayEngineMode EngineMode { get; init; } = RayEngineMode.Auto;
     public double GridSpacing { get; init; }
     public int AmbientBounces { get; init; }
     public int AmbientDivisions { get; init; }
@@ -28,6 +29,7 @@ public sealed record AnalysisSettings
     public JobDefinition ApplyTo(JobDefinition job) => job with
     {
         Preset = AnalysisTemplate.Get(Template).BasePreset.Name,
+        EngineMode = EngineMode,
         GridSpacing = GridSpacing,
         RadianceParameters = RadianceParameters,
         EdgeOffset = EdgeOffset,

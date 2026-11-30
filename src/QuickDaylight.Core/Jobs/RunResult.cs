@@ -11,6 +11,7 @@ public sealed record RunResult
     public required string RunId { get; init; }
     public required DateTimeOffset Started { get; init; }
     public required string Engine { get; init; }
+    public string? EngineDetail { get; init; }
     public required string Preset { get; init; }
     public required string RadianceParameters { get; init; }
     public required double GridSpacing { get; init; }

@@ -13,7 +13,7 @@ public sealed record DaylightCoefficientRequest(
 
 /// <summary>
 /// A backend that computes daylight coefficients. Implementations: Radiance CPU (always available),
-/// Accelerad GPU (phase 5), and later a predictor.
+/// Accelerad GPU.
 /// </summary>
 public interface IRayEngine
 {

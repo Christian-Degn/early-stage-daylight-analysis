@@ -152,7 +152,7 @@ internal sealed partial class DaylightWindow
         var templates = new ComboBox { ItemsSource = AnalysisTemplate.All.Select(t => t.Name).ToList(), SelectedIndex = AnalysisTemplate.All.ToList().IndexOf(template), Padding = new Thickness(6, 3, 6, 3) };
         templates.SelectionChanged += (_, _) =>
         {
-            _settings = AnalysisTemplate.All[templates.SelectedIndex].Values;
+            _settings = AnalysisTemplate.All[templates.SelectedIndex].Values with { EngineMode = _settings.EngineMode };
             SaveUiState();
             RefreshPanel();
         };
@@ -161,6 +161,22 @@ internal sealed partial class DaylightWindow
         s.Children.Add(Theme.Muted(modified.Count == 0
             ? template == AnalysisTemplate.EarlyStage ? "Quick design runs." : "Finer runs; to be calibrated against Honeybee/LightStanza on the reference projects."
             : $"Modified from the template: {string.Join(", ", modified)}."));
+
+        var engine = new ComboBox
+        {
+            ItemsSource = new[] { "Auto", "Force CPU", "Force GPU" },
+            SelectedIndex = (int)_settings.EngineMode,
+        };
+        engine.SelectionChanged += (_, _) =>
+        {
+            if (engine.SelectedIndex >= 0)
+            {
+                _settings = _settings with { EngineMode = (RayEngineMode)engine.SelectedIndex };
+                SaveUiState();
+            }
+        };
+        s.Children.Add(Theme.Field("Engine", engine, 130,
+            "Auto checks Accelerad and falls back to CPU. Force GPU reports a failure if Accelerad cannot run."));
 
         var v = template.Values;
         s.Children.Add(NumberField("Grid spacing (m)", _settings.GridSpacing, v.GridSpacing, 0.1, 2, x => _settings with { GridSpacing = x }));
@@ -175,7 +191,7 @@ internal sealed partial class DaylightWindow
             var reset = Theme.Secondary("Reset to template");
             reset.Click += (_, _) =>
             {
-                _settings = template.Values;
+                _settings = template.Values with { EngineMode = _settings.EngineMode };
                 SaveUiState();
                 RefreshPanel();
             };
@@ -297,7 +313,7 @@ internal sealed partial class DaylightWindow
                 }).ToList(),
             };
             var changes = _store.Save(stored, LocalStore.ModelInfo(_doc));
-            WriteRunReport(folder, stored, changes);
+            WriteRunReport(folder, stored, changes, run.EngineDetail);
             LoadStore();
             _preview.RefreshResults();
             RefreshPlan(fit: false);
@@ -305,7 +321,7 @@ internal sealed partial class DaylightWindow
             var counts = run.Spaces.GroupBy(s => s.Category).ToDictionary(g => g.Key, g => g.Count());
             var up = changes.Count(c => c.Delta > RoomChange.NoiseTolerance);
             var down = changes.Count(c => c.Delta < -RoomChange.NoiseTolerance);
-            Status($"Finished in {(DateTime.Now - started).TotalSeconds:0} s: {run.Spaces.Count} {_source.ZoneNames} – {counts.GetValueOrDefault(DaylightCategory.Passed)} Passed, " +
+            Status($"Finished in {(DateTime.Now - started).TotalSeconds:0} s ({run.Engine}): {run.Spaces.Count} {_source.ZoneNames} – {counts.GetValueOrDefault(DaylightCategory.Passed)} Passed, " +
                    $"{counts.GetValueOrDefault(DaylightCategory.Uncertain)} Uncertain, {counts.GetValueOrDefault(DaylightCategory.Underperforming)} Underperforming. " +
                    $"Since the previous run: {up} better, {down} worse, {changes.Count(c => c.WithinNoise)} unchanged (±{RoomChange.NoiseTolerance}), {changes.Count(c => c.PreviousSda is null)} new.");
         }
@@ -332,7 +348,7 @@ internal sealed partial class DaylightWindow
     }
 
     /// <summary>report.txt in the run folder (read after a test round, like the classic Run's report).</summary>
-    private void WriteRunReport(string folder, StoredRun run, List<RoomChange> changes)
+    private void WriteRunReport(string folder, StoredRun run, List<RoomChange> changes, string? engineDetail)
     {
         var byId = changes.ToDictionary(c => c.Id);
         var sb = new StringBuilder();
@@ -340,6 +356,11 @@ internal sealed partial class DaylightWindow
         sb.AppendLine($"{run.Rooms.Count} {_source.ZoneNames} analysed: {counts.GetValueOrDefault("Passed")} Passed, {counts.GetValueOrDefault("Uncertain")} Uncertain, {counts.GetValueOrDefault("Underperforming")} Underperforming.");
         sb.AppendLine();
         sb.AppendLine($"Template: {run.Template} ({run.RadianceParameters}, grid {run.GridSpacing} m)   Engine: {run.Engine}   Weather: {run.WeatherFile}");
+        if (!string.IsNullOrWhiteSpace(engineDetail))
+        {
+            sb.AppendLine(engineDetail);
+        }
+
         sb.AppendLine($"Level: {(run.Level.Length > 0 ? run.Level : "–")}   Run name: {run.Name ?? "–"}   (Dagslys window; nothing written to the model)");
         sb.AppendLine($"Run folder: {folder}");
         sb.AppendLine();

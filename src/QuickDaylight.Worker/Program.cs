@@ -1,10 +1,10 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using QuickDaylight.Core;
 using QuickDaylight.Core.Jobs;
 using QuickDaylight.Radiance;
 
 // Out-of-process worker.
-//   QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--runs <folder>] [--no-cache] [--keep-scene]
+//   QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--engine Auto|Cpu|Gpu] [--runs <folder>] [--no-cache] [--keep-scene]
 // Progress is written to stdout as JSON lines ({"type":"progress",...}); the last line is {"type":"result",...}.
 // Exit codes: 0 OK, 1 usage error, 2 job failed.
 
@@ -13,6 +13,7 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 string? jobPath = null;
 string? preset = null;
 string? runsRoot = null;
+RayEngineMode? engine = null;
 var useCache = true;
 var keepScene = false;
 
@@ -25,6 +26,16 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--preset" when i + 1 < args.Length:
             preset = args[++i];
+            break;
+        case "--engine" when i + 1 < args.Length:
+            var value = args[++i];
+            if (!Enum.TryParse<RayEngineMode>(value, ignoreCase: true, out var mode) ||
+                !Enum.GetNames<RayEngineMode>().Contains(value, StringComparer.OrdinalIgnoreCase))
+            {
+                return Usage($"Unknown engine: {value}");
+            }
+
+            engine = mode;
             break;
         case "--runs" when i + 1 < args.Length:
             runsRoot = args[++i];
@@ -56,6 +67,11 @@ try
         job = job with { Preset = preset };
     }
 
+    if (engine is { } engineMode)
+    {
+        job = job with { EngineMode = engineMode };
+    }
+
     var options = RunOptions.CreateDefault();
     options = options with
     {
@@ -76,6 +92,7 @@ try
         runFolder = folder,
         preset = result.Preset,
         engine = result.Engine,
+        engineDetail = result.EngineDetail,
         timings = result.TimingsSeconds,
         spaces = result.Spaces.Select(s => new { s.Id, s.Name, s.SdaPercent, category = s.Category.ToString(), s.Group, points = s.Points.Count }),
     });
@@ -95,7 +112,7 @@ static int Usage(string? error)
         Console.Error.WriteLine(error);
     }
 
-    Console.Error.WriteLine("Usage: QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--runs <folder>] [--no-cache] [--keep-scene]");
+    Console.Error.WriteLine("Usage: QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--engine Auto|Cpu|Gpu] [--runs <folder>] [--no-cache] [--keep-scene]");
     Console.Error.WriteLine(Disclaimer.Text);
     return 1;
 }

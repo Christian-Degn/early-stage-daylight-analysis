@@ -134,11 +134,17 @@ internal sealed class WorkerProcess
                         "weather" => (0.00, 0.03, "Reading the weather file"),
                         "sky" => (0.03, 0.08, "Sky matrix"),
                         "scene" => (0.08, 0.12, "Building the Radiance scene"),
-                        "rcontrib" => (0.12, 0.95, "Tracing daylight"),
+                        "engine" => (0.12, 0.15, "Checking GPU"),
+                        "rcontrib" => (0.15, 0.95, "Tracing daylight"),
                         "metrics" => (0.95, 0.99, "Calculating sDA"),
                         _ => (1.0, 1.0, "Finishing"),
                     };
-                    Progress?.Invoke(from + ((to - from) * fraction), $"{text}…  ({spaceCount} Spaces)");
+                    var detail = root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+                        ? message.GetString()
+                        : null;
+                    Progress?.Invoke(from + ((to - from) * fraction), string.IsNullOrWhiteSpace(detail)
+                        ? $"{text}…  ({spaceCount} Spaces)"
+                        : $"{text}…  {detail}");
                     break;
                 case "result":
                     _runFolder = root.GetProperty("runFolder").GetString();

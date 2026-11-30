@@ -1,6 +1,3 @@
-using System.Globalization;
-using System.Text;
-
 namespace QuickDaylight.Radiance;
 
 /// <summary>
@@ -51,9 +48,7 @@ public sealed class RadianceCpuEngine(RadianceInstall radiance, int? maxProcesse
         var batchSize = (n + batches - 1) / batches;
         var done = 0;
 
-        var args = new List<string> { "-h", "-I+", "-faf" };
-        args.AddRange(RadianceInstall.SplitArgs(request.Parameters));
-        args.AddRange(["-e", "MF:1", "-f", "reinhart.cal", "-b", "rbin", "-bn", "Nrbins", "-m", SceneWriter.SkyModifier, OctreeFile]);
+        var args = CoefficientBatch.Arguments(request.Parameters);
 
         var tasks = Enumerable.Range(0, batches).Select(async b =>
         {
@@ -64,32 +59,9 @@ public sealed class RadianceCpuEngine(RadianceInstall radiance, int? maxProcesse
                 return;
             }
 
-            var input = new StringBuilder();
-            for (var i = start; i < start + count; i++)
-            {
-                var p = request.Points[i];
-                input.AppendLine(CultureInfo.InvariantCulture, $"{p.X:0.####} {p.Y:0.####} {p.Z:0.####} 0 0 1");
-            }
-
-            var bytes = await radiance.RunAsync("rcontrib", args, request.SceneFolder, Encoding.ASCII.GetBytes(input.ToString()), cancellationToken)
-                .ConfigureAwait(false);
-
-            var expected = count * patches * 3 * sizeof(float);
-            if (bytes.Length != expected)
-            {
-                throw new InvalidDataException($"rcontrib returned {bytes.Length} bytes for {count} points; expected {expected}.");
-            }
-
-            var floats = new float[count * patches * 3];
-            Buffer.BlockCopy(bytes, 0, floats, 0, bytes.Length);
-            for (var i = 0; i < count; i++)
-            {
-                for (var p = 0; p < patches; p++)
-                {
-                    var o = ((i * patches) + p) * 3;
-                    result[((start + i) * patches) + p] = (floats[o] + floats[o + 1] + floats[o + 2]) / 3f;
-                }
-            }
+            var bytes = await radiance.RunAsync("rcontrib", args, request.SceneFolder,
+                CoefficientBatch.Input(request.Points, start, count), cancellationToken).ConfigureAwait(false);
+            CoefficientBatch.Decode(bytes, count, result.AsSpan(start * patches, count * patches), "rcontrib");
 
             pointsDone?.Report(Interlocked.Add(ref done, count));
         });

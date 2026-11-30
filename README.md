@@ -19,13 +19,33 @@ dotnet build QuickDaylight.sln
 dotnet test QuickDaylight.sln
 ```
 
-Radiance and Accelerad are not in git. Download Radiance (pinned 6.0.3) into `bin/radiance` first:
+Radiance is installed separately from git. Download Radiance (pinned 6.0.3) into `bin/radiance` first:
 
 ```powershell
 ./tools/fetch-binaries.ps1
 ```
 
 Radiance tests are skipped when the binaries are missing.
+
+## Optional NVIDIA GPU backend
+
+In Dagslys, use **Analysis → Settings → Engine** or pass `--engine Auto|Cpu|Gpu` to the Worker.
+**Auto** self-tests Accelerad against a CPU reference and falls back to CPU if the GPU cannot complete a batch.
+**Force CPU** skips the GPU check. **Force GPU** surfaces the failure if Accelerad cannot run.
+The run report records the actual engine and the reason for any fallback.
+
+On Windows, install the [upstream Accelerad 0.7 beta release](https://github.com/nljones/Accelerad/releases/tag/Accelerad_07_beta)
+and set `QUICKDAYLIGHT_ACCELERAD` to the installation root (the folder containing `bin/accelerad_rcontrib.exe`).
+Alternatively, prepare the separate per-user runtime with a full 7-Zip installation:
+
+```powershell
+./tools/fetch-binaries.ps1 -Accelerad
+```
+
+Use `-SevenZipExecutable` for a non-default 7-Zip path or `-AcceleradInstaller` for a local copy of the pinned
+installer. Its SHA-256 is verified in both cases. The script installs to `%LOCALAPPDATA%\QuickDaylight\accelerad`.
+The add-in installer and GitHub CI do not distribute the Accelerad or NVIDIA runtime. The legacy OptiX runtime
+requires a compatible driver. The tested setup and comparisons are in [validation](docs/VALIDATION.md).
 
 ## Test in Revit
 

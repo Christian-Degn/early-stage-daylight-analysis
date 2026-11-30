@@ -38,7 +38,21 @@ public sealed class RadianceInstall
         byte[]? stdin = null,
         CancellationToken cancellationToken = default)
     {
-        var psi = new ProcessStartInfo(Exe(program))
+        var (stdout, _) = await RunExecutableAsync(Exe(program), LibDir, args, workingDirectory, stdin, cancellationToken)
+            .ConfigureAwait(false);
+        return stdout;
+    }
+
+    internal static async Task<(byte[] Stdout, string Stderr)> RunExecutableAsync(
+        string executable,
+        string libraryDirectory,
+        IEnumerable<string> args,
+        string workingDirectory,
+        byte[]? stdin,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var psi = new ProcessStartInfo(executable)
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardInput = true,
@@ -53,7 +67,7 @@ public sealed class RadianceInstall
         }
 
         // RAYPATH: current folder first, then Radiance's lib (cal files such as reinhart.cal, rayinit.cal).
-        psi.Environment["RAYPATH"] = "." + Path.PathSeparator + LibDir;
+        psi.Environment["RAYPATH"] = "." + Path.PathSeparator + libraryDirectory;
 
         using var process = new Process { StartInfo = psi };
         process.Start();
@@ -73,12 +87,21 @@ public sealed class RadianceInstall
         var stdoutTask = ReadAllAsync(process.StandardOutput.BaseStream);
         var stderrTask = process.StandardError.ReadToEndAsync();
 
-        if (stdin is not null)
+        IOException? inputError = null;
+        try
         {
-            await process.StandardInput.BaseStream.WriteAsync(stdin, cancellationToken).ConfigureAwait(false);
-        }
+            if (stdin is not null)
+            {
+                await process.StandardInput.BaseStream.WriteAsync(stdin, cancellationToken).ConfigureAwait(false);
+            }
 
-        process.StandardInput.Close();
+            process.StandardInput.Close();
+        }
+        catch (IOException ex)
+        {
+            // The child may have rejected the command before reading stdin. Prefer its diagnostic.
+            inputError = ex;
+        }
 
         var stdout = await stdoutTask.ConfigureAwait(false);
         var stderr = await stderrTask.ConfigureAwait(false);
@@ -86,10 +109,15 @@ public sealed class RadianceInstall
 
         if (process.ExitCode != 0)
         {
-            throw new RadianceException(program, process.ExitCode, stderr);
+            throw new RadianceException(Path.GetFileNameWithoutExtension(executable), process.ExitCode, stderr);
         }
 
-        return stdout;
+        if (inputError is not null)
+        {
+            throw inputError;
+        }
+
+        return (stdout, stderr);
     }
 
     /// <summary>Runs a program and writes its stdout to <paramref name="outputPath"/>.</summary>

@@ -2,6 +2,23 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-30: Accelerad/OptiX runtime and engine selection
+
+- Use the upstream Windows Accelerad 0.7 beta `accelerad_rcontrib` with its own PTX libraries. Use Radiance
+  6.0.3 for scene compilation, the sky matrix and the CPU reference. Both engines consume the same scene, points
+  and 146-bin Reinhart MF:1 coefficients.
+- Keep Accelerad separate from the add-in package. The upstream material includes the
+  [Accelerad/Radiance notices](https://github.com/nljones/AcceleradInstallers/blob/master/license/Accelerad_EULA.rtf)
+  alongside [NVIDIA OptiX terms](https://github.com/nljones/AcceleradInstallers/blob/master/license/OptiX_EndUserLicense.pdf).
+  The opt-in local install preserves the upstream Accelerad notice and does not add GPU runtimes to git or to CI
+  artifacts. The linked OptiX terms limit redistribution to eligible no-charge end-user applications and require end-user assent and contractual protections. Bundling would require a separate redistribution review. No driver changes were made.
+- **Auto** runs a two-sensor shoebox self-test on each Worker run when Accelerad is present. It verifies NVIDIA
+  device use, 146 finite coefficients per point and each sensor's integrated coefficient within 15% of the stored
+  CPU reference. Job tracing uses batches of up to 4,096 points. After a batch fails, Auto keeps any completed
+  GPU batches and sends the failed batch and the rest to CPU. Force GPU reports the failure.
+- The engine choice is per model and independent of the analysis template. Result files distinguish CPU, GPU or
+  mixed GPU/CPU tracing and carry the reason when Auto falls back.
+
 ## 2026-11-30: ARK design mode and GPU priority
 
 - The user prioritised Phase 5 (Accelerad/OptiX) ahead of Documentation-template calibration. The licence check,

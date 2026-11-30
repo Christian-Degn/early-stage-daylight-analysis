@@ -38,7 +38,7 @@ public sealed record RunOptions
     };
 }
 
-/// <summary>Runs an analysis job end to end with the Radiance CPU backend.</summary>
+/// <summary>Runs an analysis job end to end, with the selected coefficient engine.</summary>
 public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
 {
     public async Task<(RunResult Result, string RunFolder)> RunAsync(
@@ -93,8 +93,8 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
         sw.Restart();
         progress?.Report(new("scene", 0));
         SceneWriter.Write(sceneFolder, resolved.Materials, resolved.Surfaces.Select(s => s.ToSurface()));
-        var engine = new RadianceCpuEngine(radiance, options.MaxProcesses);
-        await engine.CompileSceneAsync(sceneFolder, cancellationToken).ConfigureAwait(false);
+        var cpu = new RadianceCpuEngine(radiance, options.MaxProcesses);
+        await cpu.CompileSceneAsync(sceneFolder, cancellationToken).ConfigureAwait(false);
         timings["oconv"] = sw.Elapsed.TotalSeconds;
 
         // Sensor grids for all spaces, traced together.
@@ -103,12 +103,36 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
             .ToList();
         var allPoints = grids.SelectMany(g => g.Points).ToList();
 
+        var (gpu, engineDetail, selectionSeconds) = await SelectGpuAsync(
+            resolved.EngineMode, sceneFolder, cpu, progress, cancellationToken).ConfigureAwait(false);
+        timings["engineSelection"] = selectionSeconds;
+
         sw.Restart();
-        progress?.Report(new("rcontrib", 0, $"{allPoints.Count} points"));
-        var dc = await engine.ComputeDaylightCoefficientsAsync(
-            new DaylightCoefficientRequest(sceneFolder, allPoints, preset.RadianceParameters),
-            new Progress<int>(n => progress?.Report(new("rcontrib", (double)n / allPoints.Count))),
-            cancellationToken).ConfigureAwait(false);
+        progress?.Report(new("rcontrib", 0, $"{allPoints.Count} points · {(gpu is null ? "CPU" : "GPU")}"));
+        var request = new DaylightCoefficientRequest(sceneFolder, allPoints, preset.RadianceParameters);
+        var traceProgress = new TraceProgress(n => progress?.Report(new("rcontrib", (double)n / allPoints.Count)));
+        float[] dc;
+        var engineName = cpu.Name;
+        if (gpu is null || allPoints.Count == 0)
+        {
+            dc = await cpu.ComputeDaylightCoefficientsAsync(request, traceProgress, cancellationToken).ConfigureAwait(false);
+            if (allPoints.Count == 0)
+            {
+                engineDetail = "No sensor points to trace.";
+            }
+        }
+        else
+        {
+            var trace = await gpu.TraceAsync(request, cpu, resolved.EngineMode == RayEngineMode.Auto, traceProgress,
+                cancellationToken).ConfigureAwait(false);
+            dc = trace.Coefficients;
+            engineName = trace.GpuPoints == allPoints.Count ? gpu.Name : trace.GpuPoints > 0 ? "GPU + CPU" : cpu.Name;
+            if (trace.Fallback is not null)
+            {
+                engineDetail = $"Auto used CPU for {allPoints.Count - trace.GpuPoints} of {allPoints.Count} points: {trace.Fallback}";
+            }
+        }
+
         timings["rcontrib"] = sw.Elapsed.TotalSeconds;
 
         // Annual illuminance and metrics.
@@ -160,7 +184,8 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
             JobName = resolved.Name,
             RunId = runId,
             Started = started,
-            Engine = engine.Name,
+            Engine = engineName,
+            EngineDetail = engineDetail,
             Preset = preset.Name,
             RadianceParameters = preset.RadianceParameters,
             GridSpacing = preset.GridSpacing,
@@ -180,5 +205,50 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
 
         progress?.Report(new("done", 1));
         return (result, runFolder);
+    }
+
+    private async Task<(AcceleradGpuEngine? Engine, string Detail, double Seconds)> SelectGpuAsync(
+        RayEngineMode mode,
+        string sceneFolder,
+        RadianceCpuEngine cpu,
+        IProgress<ProgressEvent>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (mode == RayEngineMode.Cpu)
+        {
+            return (null, "CPU selected.", 0);
+        }
+
+        var executable = AcceleradGpuEngine.FindExecutable();
+        if (executable is null)
+        {
+            var reason = $"Accelerad was not found. Install the upstream release or set {AcceleradGpuEngine.EnvironmentVariable}.";
+            if (mode == RayEngineMode.Gpu)
+            {
+                throw new InvalidOperationException(reason);
+            }
+
+            return (null, reason, 0);
+        }
+
+        var sw = Stopwatch.StartNew();
+        progress?.Report(new("engine", 0, "Checking Accelerad against the CPU reference"));
+        var gpu = new AcceleradGpuEngine(executable, radiance);
+        try
+        {
+            var device = await gpu.SelfTestAsync(sceneFolder, cpu, cancellationToken).ConfigureAwait(false);
+            return (gpu, $"Accelerad/OptiX on {device}.", sw.Elapsed.TotalSeconds);
+        }
+        catch (Exception ex) when (AcceleradGpuEngine.IsBackendFailure(ex))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var reason = $"Accelerad self-test failed: {AcceleradGpuEngine.FailureReason(ex)}";
+            if (mode == RayEngineMode.Gpu)
+            {
+                throw new InvalidOperationException(reason, ex);
+            }
+
+            return (null, reason, sw.Elapsed.TotalSeconds);
+        }
     }
 }

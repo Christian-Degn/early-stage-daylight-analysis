@@ -136,19 +136,18 @@ The stale-result fix (commit `57882da`) was tested in Revit 2026 on 2026-11-30. 
 saved fingerprints for all 50 Spaces; the building fingerprint changed between runs, with all room fingerprints
 unchanged. The user completed the heatmap and Documentation checks. No add-in exception was found in the journal.
 
-**PLAN-UI step 3:** Revit 2026 ran the ARK ground floor with both templates and saved fingerprints for all
-20 Rooms. VENT opened and saved its window state. Revit follow-up: confirm ARK material edits invalidate the
-heatmap without adding an Undo entry and confirm the report export if not already checked.
+**PLAN-UI step 3:** Revit 2026 ran the ARK ground floor with both templates and saved fingerprints for the
+analysed Rooms. The material override was saved locally and the user confirmed that it added no Revit Undo
+entry. The saved files do not capture heatmap visibility or the report export.
 
-**Phase 5 implemented and checked offline:** Accelerad/OptiX traced synthetic and local diagnostic jobs on an
-RTX 2000 Ada laptop with driver 556.12. Tested GPU output against CPU and exercised Auto fallback with an
-injected GPU runtime failure. The separate Accelerad runtime is installed locally. See `docs/VALIDATION.md`.
+**Phase 5 deployed to Revit 2025 and 2026 and tested in Revit 2026:** Both installed Workers passed a GPU
+shoebox smoke test. The Dagslys Documentation comparison verified Force CPU and Auto (Accelerad/OptiX) on
+the same building and room fingerprints. Auto fallback also passed an offline injected-failure check.
+The separate Accelerad runtime is installed locally. See docs/VALIDATION.md for the synthetic comparison.
 
 ## Next tasks (in order)
 
-1. Test the GPU-enabled build from **Dagslys** in Revit and review engine choice, execution time and sDA. Include
-   the remaining ARK material override and Undo checks in that round.
-2. **Calibrate the Documentation template** against Grasshopper/Honeybee and LightStanza results on the
-   reference projects (Viby Bakke, Real Bright II, 2025.396); the user provides the results. Record comparisons
-   in `docs/VALIDATION.md` and decisions in `docs/DECISIONS.md`.
-3. Remaining decisions: ground reflectance 0.20 vs 0.10; final heatmap band colours; code-signing certificate.
+1. **Calibrate the Documentation template** against Grasshopper/Honeybee and LightStanza results on the
+   reference projects (Viby Bakke, Real Bright II, 2025.396). The user provides the room-level reference
+   results and calculation inputs. Record comparisons in docs/VALIDATION.md and decisions in docs/DECISIONS.md.
+2. Remaining decisions: ground reflectance 0.20 vs 0.10, final heatmap band colours, and code-signing certificate.

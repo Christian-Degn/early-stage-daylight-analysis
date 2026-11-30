@@ -94,6 +94,8 @@ internal sealed class PlanView : FrameworkElement
 
     public PlanMode Mode { get; set; } = PlanMode.Heatmap;
 
+    public string ZoneNames { get; set; } = "Spaces";
+
     /// <summary>Raised after the user changes the selection.</summary>
     public event Action? SelectionChanged;
 
@@ -225,7 +227,7 @@ internal sealed class PlanView : FrameworkElement
         dc.DrawRectangle(Background, null, new Rect(0, 0, ActualWidth, ActualHeight));
         if (_data is null)
         {
-            DrawCentred(dc, "No Spaces on this level.");
+            DrawCentred(dc, $"No {ZoneNames} on this level.");
             return;
         }
 

@@ -25,14 +25,14 @@ namespace QuickDaylight.Revit.Ui;
 /// <summary>A level with Spaces (the scope of a level run).</summary>
 internal sealed record LevelInfo(string Id, string Name, double Elevation, int Spaces, int Analysable)
 {
-    public string Label => $"{Name}  ({Analysable} of {Spaces} Spaces analysable)";
+    public string Label(string zoneNames) => $"{Name}  ({Analysable} of {Spaces} {zoneNames} analysable)";
 }
 
 /// <summary>
 /// The one Dagslys window (docs/PLAN-UI.md): modal; a large view on the left and the information and inputs on the
 /// right, the same on every tab. Model: 3D analysis model and materials. Analysis: plan of a level with the heatmap,
 /// settings template, run. Results: table and run history. Documentation: write to the model, report.
-/// Only the Documentation tab (and the Model tab's material edits, as before) change the model.
+/// ARK mode uses the same analysis and local results with a report-only tab and local model overrides.
 /// </summary>
 internal sealed partial class DaylightWindow
 {
@@ -40,7 +40,7 @@ internal sealed partial class DaylightWindow
 
     private readonly UIApplication _uiapp;
     private readonly Document _doc;
-    private readonly LinkedModel _link;
+    private readonly AnalysisSource _source;
     private readonly Window _window;
     private readonly ResultStore _store;
     private readonly PreviewWindow _preview;
@@ -80,13 +80,14 @@ internal sealed partial class DaylightWindow
     private int _tab;
     private bool _closed;
 
-    public DaylightWindow(UIApplication uiapp, Document doc, LinkedModel link, Extraction extraction, string? setupNote)
+    public DaylightWindow(UIApplication uiapp, AnalysisSource source, Extraction extraction, string? setupNote)
     {
         _uiapp = uiapp;
-        _doc = doc;
-        _link = link;
+        _doc = source.Host;
+        _source = source;
+        _plan.ZoneNames = source.ZoneNames;
         _extraction = extraction;
-        _store = LocalStore.For(doc);
+        _store = LocalStore.For(_doc);
         _settings = _store.LoadSettings<AnalysisSettings>("analysis");
         if (_settings.GridSpacing <= 0)
         {
@@ -99,7 +100,7 @@ internal sealed partial class DaylightWindow
         _window.FontFamily = Theme.Body;
         _window.Background = Theme.Brush(Theme.White);
 
-        _preview = new PreviewWindow(uiapp, doc, link, _window);
+        _preview = new PreviewWindow(uiapp, source, _window, id => _current.GetValueOrDefault(id));
         _preview.Extracted += e =>
         {
             _extraction = e;
@@ -115,7 +116,7 @@ internal sealed partial class DaylightWindow
         _tabList.Add(("Model", () => _preview.View, ModelPanel, new TextBlock()));
         _tabList.Add(("Analysis", PlanHost, AnalysisPanel, new TextBlock()));
         _tabList.Add(("Results", ResultsTable, ResultsPanel, new TextBlock()));
-        _tabList.Add(("Documentation", PlanHost, DocumentationPanel, new TextBlock()));
+        _tabList.Add((_source.IsArk ? "Report" : "Documentation", PlanHost, DocumentationPanel, new TextBlock()));
 
         _window.Content = Layout();
         _window.PreviewKeyDown += OnKey;
@@ -143,9 +144,12 @@ internal sealed partial class DaylightWindow
         _levelId = _levels.FirstOrDefault(l => l.Id == ui.LevelId)?.Id ?? _levels.FirstOrDefault(l => l.Analysable > 0)?.Id ?? _levels.FirstOrDefault()?.Id;
         _preview.Load(extraction, resetCamera: true);
         RefreshPlan(fit: true);
+        var resultLocation = _source.IsArk
+            ? "Results and settings are kept on this PC."
+            : "Results are kept on this PC; they are written to the model only from the Documentation tab.";
         Status(setupNote ?? (_stale.Count > 0
             ? $"{_stale.Count} earlier result(s) are hidden: the model has changed since they were computed. Run again to see a heatmap."
-            : $"{_extraction.Report.AnalysableCount} of {_extraction.Report.SpaceCount} Spaces can be analysed. Results are kept on this PC; they are written to the model only from the Documentation tab."));
+            : $"{_extraction.Report.AnalysableCount} of {_extraction.Report.SpaceCount} {_source.ZoneNames} can be analysed. {resultLocation}"));
         SelectTab(ui.Tab is >= 0 and < 4 ? ui.Tab : 1);
     }
 
@@ -190,7 +194,7 @@ internal sealed partial class DaylightWindow
         header.Children.Add(brand);
         var model = new TextBlock
         {
-            Text = $"{_doc.Title}  ·  geometry: {_link.Name}",
+            Text = $"{_doc.Title}  ·  geometry: {_source.Name}",
             Foreground = Theme.Brush(WColor.FromRgb(0xBE, 0xC9, 0xCA)),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -272,7 +276,7 @@ internal sealed partial class DaylightWindow
         _left.Content = null; // a view can only have one parent: detach before re-attaching (the plan is shared)
         _left.Content = _tabList[index].Left();
         _right.Content = _tabList[index].Right();
-        _plan.Mode = index == 3 ? PlanMode.Category : PlanMode.Heatmap;
+        _plan.Mode = index == 3 && !_source.IsArk ? PlanMode.Category : PlanMode.Heatmap;
         _plan.Redraw();
     }
 
@@ -379,9 +383,9 @@ internal sealed partial class DaylightWindow
         s.UserExcluded ? "excluded by user" : !s.Enclosed ? "not enclosed" : s.ExteriorGlazing == 0 ? "no windows" : "not analysable";
 
     /// <summary>Plan of the current level: Space outlines and the counted windows as plan segments.</summary>
-    private PlanData? BuildPlan()
+    private PlanData? BuildPlan(LevelInfo? level)
     {
-        if (CurrentLevel is not { } level)
+        if (level is null)
         {
             return null;
         }
@@ -439,7 +443,7 @@ internal sealed partial class DaylightWindow
 
     private void RefreshPlan(bool fit)
     {
-        var data = BuildPlan();
+        var data = BuildPlan(CurrentLevel);
         var ids = data?.Rooms.Select(r => r.Id).ToHashSet() ?? [];
         _plan.Selected.RemoveWhere(id => !ids.Contains(id));
         _planTitle.Text = CurrentLevel?.Name ?? "";
@@ -463,7 +467,7 @@ internal sealed partial class DaylightWindow
     {
         var box = new ComboBox
         {
-            ItemsSource = _levels.Select(l => l.Label).ToList(),
+            ItemsSource = _levels.Select(l => l.Label(_source.ZoneNames)).ToList(),
             SelectedIndex = _levels.FindIndex(l => l.Id == _levelId),
             Padding = new Thickness(6, 3, 6, 3),
         };
@@ -523,8 +527,8 @@ internal sealed partial class DaylightWindow
         var p = NewPanel();
         var r = _extraction.Report;
         p.Children.Add(Theme.Section("Model", first: true));
-        p.Children.Add(Theme.Text($"Zones: the Spaces of this model ({r.SpaceCount}, {r.AnalysableCount} analysable)"));
-        p.Children.Add(Theme.Text($"Geometry: linked model {_link.Name}"));
+        p.Children.Add(Theme.Text($"Zones: the {_source.ZoneNames} of this model ({r.SpaceCount}, {r.AnalysableCount} analysable)"));
+        p.Children.Add(Theme.Text($"Geometry: {(_source.IsArk ? "open model" : "linked model")} {_source.Name}"));
         p.Children.Add(Theme.Text($"Windows / glazing: {r.WindowCount}"));
         p.Children.Add(Theme.Text($"True north: {ModelCheckReport.NorthText(r.NorthAngleDegrees)}"));
 
@@ -549,13 +553,6 @@ internal sealed partial class DaylightWindow
             Margin = new Thickness(0, 4, 0, 0),
         });
 
-        var sync = Theme.Secondary("Create/Sync Spaces…");
-        sync.ToolTip = "Create or update MEP Spaces from the rooms in the linked model.";
-        sync.Click += (_, _) =>
-        {
-            SyncSpacesCommand.Run(_uiapp);
-            Reextract();
-        };
         var diagnostics = Theme.Secondary("Diagnostics export");
         diagnostics.ToolTip = "Writes the analysis model as JSON (for support).";
         diagnostics.Click += (_, _) =>
@@ -563,7 +560,20 @@ internal sealed partial class DaylightWindow
             var folder = ExtractionCommand.WriteDiagnostics(_doc, _extraction);
             Status($"Diagnostics written to {folder}");
         };
-        p.Children.Add(Theme.Row(sync, diagnostics));
+        var tools = Theme.Row(diagnostics);
+        if (!_source.IsArk)
+        {
+            var sync = Theme.Secondary("Create/Sync Spaces…");
+            sync.ToolTip = "Create or update MEP Spaces from the rooms in the linked model.";
+            sync.Click += (_, _) =>
+            {
+                SyncSpacesCommand.Run(_uiapp);
+                Reextract();
+            };
+            tools.Children.Insert(0, sync);
+        }
+
+        p.Children.Add(tools);
 
         var outer = new StackPanel();
         outer.Children.Add(p);
@@ -582,7 +592,7 @@ internal sealed partial class DaylightWindow
         _window.Cursor = Cursors.Wait;
         try
         {
-            _extraction = Extractor.Run(_doc, _link);
+            _extraction = Extractor.Run(_source);
         }
         finally
         {

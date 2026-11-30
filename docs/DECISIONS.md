@@ -2,6 +2,16 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-30: ARK design mode and GPU priority
+
+- The user prioritised Phase 5 (Accelerad/OptiX) ahead of Documentation-template calibration. The licence check,
+  GPU self-test, CPU fallback and GPU-versus-CPU checks still apply.
+- ARK mode uses the phase of the active view, or the final phase when the view has no phase, so Room selection,
+  glazing probes and geometry use the same phase.
+- ARK Room settings (usage, exclusion, glass and merge group) and model overrides are kept per model in
+  `rooms.json` and `overrides.json` alongside analysis settings and results. The Report tab exports current
+  local results to HTML, PNG and Excel, with outdated results omitted from sDA values and heatmaps.
+
 ## 2026-11-30: Prepared for development with OpenAI Codex
 
 - **`AGENTS.md` is the single source** for working rules, build/deploy, architecture, status and next tasks (Codex reads `AGENTS.md`; `CLAUDE.md` now only imports it), so both agents follow the same rules.
@@ -34,7 +44,7 @@ Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decisi
 
 ## 2026-11-26: PLAN-UI step 1 – local result store and level-based runs
 
-- **Local result store** (`Core/Store/ResultStore`, Revit `LocalStore`): `%LOCALAPPDATA%\QuickDaylight\projects\<key>\` with `model.json` (title, path, last used), `latest.json` (latest result per room, with its point results – kept even when its run is pruned) and `runs\<run id>.json` (compact: per room sDA, category, level, usage, area and cells as in `StoredResult`, ≈ the size of the model storage).
+- **Local result store** (`Core/Store/ResultStore`, Revit `LocalStore`): `%LOCALAPPDATA%\QuickDaylight\projects\<key>` with `model.json` (title, path, last used), `latest.json` (latest result per room, with its point results – kept even when its run is pruned) and `runs\<run id>.json` (compact: per room sDA, category, level, usage, area and cells as in `StoredResult`, ≈ the size of the model storage).
 - **Model key = `Document.CreationGUID`** instead of "ProjectInformation UniqueId + path" from the plan: Revit's own id for "this document since it was created", kept by copies, Save As and local copies of a central model, and nothing is written to the model. A document without one falls back to a hash of the path.
 - **Retention:** the newest 20 unnamed runs per model; named runs are kept until deleted; pruned when a run is saved (not at add-in start – no work at startup). "Manage results" (list/delete) comes with the window (step 2).
 - **Run dialog:** new scope "On level: [level (n)]" next to "all" and "selected"; the active plan view's level is suggested. Only that level's Spaces (plus their merge groups) are analysed; the whole building is still the geometry. Optional **run name** (design option).
@@ -50,7 +60,7 @@ Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decisi
 ## 2026-11-26: Missing surfaces fixed; run files cleaned up; preview round 2
 
 - **Bug: faces read with edges in the wrong order.** Planar faces with one loop were read by tessellating each `Edge` in its own direction, which is not always the loop direction. Outlines collapsed or got the wrong shape for 2,788 of 12,292 wall faces, 187 of 1,431 floor faces and 187 of 862 roof faces on Vejlsøvej (seen as missing surfaces in the preview, and also missing in Radiance – light leaks, optimistic results). Now read from `Face.GetEdgesAsCurveLoops()` (curves oriented head-to-tail). **Safety net:** every outline is checked (`PolygonCheck`, Core: no repeated vertices, no crossing edges, non-zero area); an invalid one is triangulated by Revit instead and counted in Model check. Results from before this fix should be re-run.
-- **Run files cleaned up** (user: 290 MB after 11 runs was too much). After a run only `results.json` (now compact JSON) is kept: the scene, sky files and job copy are deleted (`RunStore`, unless the Worker gets `--keep-scene`). The job input in `jobs\` is deleted when the Worker exits; stale inputs older than an hour are removed. Before each run the newest **20** run folders are kept (plus the project's last run, for "Last run report"), older ones deleted, and working files left by older versions removed; Diagnostics keeps its **10** newest exports (with the scene, for debugging). Shoebox run folder: 4 KB instead of ~17 MB.
+- **Run files cleaned up** (user: 290 MB after 11 runs was too much). After a run only `results.json` (now compact JSON) is kept: the scene, sky files and job copy are deleted (`RunStore`, unless the Worker gets `--keep-scene`). The job input in `jobs` is deleted when the Worker exits; stale inputs older than an hour are removed. Before each run the newest **20** run folders are kept (plus the project's last run, for "Last run report"), older ones deleted, and working files left by older versions removed; Diagnostics keeps its **10** newest exports (with the scene, for debugging). Shoebox run folder: 4 KB instead of ~17 MB.
 - **Preview:**
   - *Model* (plain: neutral grey, light blue glass, everything selectable) is the default view.
   - **No Apply buttons:** choose the scope first ("For: …"), then a value applies as soon as it is picked or typed and confirmed with Enter / leaving the field. Reflectance and LT changes are re-resolved in memory (same layer rules as the extraction) and redrawn at once; simplification and Space edits re-read the model (≈2 s). "Reset to default" removes the override for the chosen scope. Each change is one Revit undo step.
@@ -112,7 +122,7 @@ Built as one batch with one Revit test round (user's request: fewer, larger test
 
 ## 2026-11-25: Phase 2e – Run (Live) in Revit
 
-- **Flow:** Run extracts the model on Revit's thread (≈2 s on Vejlsøvej), shows a start dialog (scope, tags, plan views), writes the job to `%LOCALAPPDATA%\QuickDaylight\jobs\` and starts `QuickDaylight.Worker.exe` as a separate process. A **modeless progress window** (with Cancel, which kills the Worker) follows its JSON-lines progress; Revit stays usable. When the Worker exits, an **ExternalEvent** writes the results in one transaction. Only one run at a time.
+- **Flow:** Run extracts the model on Revit's thread (≈2 s on Vejlsøvej), shows a start dialog (scope, tags, plan views), writes the job to `%LOCALAPPDATA%\QuickDaylight\jobs` and starts `QuickDaylight.Worker.exe` as a separate process. A **modeless progress window** (with Cancel, which kills the Worker) follows its JSON-lines progress; Revit stays usable. When the Worker exits, an **ExternalEvent** writes the results in one transaction. Only one run at a time.
 - **Scope:** all analysable Spaces, or the selected Spaces (selecting Space tags also works), extended to the rest of their merge groups.
 - **Written per analysed Space:** `DA_sDA` (integer), `ING_DA_sDA` (tag text, e.g. `55%`), `DA_Category`, `DA_Status = OK`, `DA_LastRun` (ISO 8601 to the minute with offset), `DA_Preset`, `DA_Engine`. Mapping in Core (`ResultParameters`, unit tested).
 - **Spaces in scope that are not analysed** get their results **cleared** (no stale sDA on a tag) and `DA_Status = Excluded` (excluded by user / no windows) or `Warning` (not enclosed). The reason is listed in the result window.
@@ -167,7 +177,7 @@ Built and tested together (one Revit test round). *Partly superseded on 2026-11-
 - **Merge suggestions:** rooms sharing a room separation line on their boundary; chains become one group named by room numbers (e.g. `1.01+1.02`). Model check can write them to `DA_MergeGroup` in one step. (Pooling merged zones in the run comes in 2e.)
 - Floor outline = the room's finish boundary, outer loop only (inner loops such as columns are ignored in v1). Floor level = room level + base offset. Height check uses the room's unbounded height (< 2.2 m or > 8 m is reported); ceiling/slab detection is later.
 - **North:** `NorthAngleDegrees = −ProjectPosition.Angle` of the host's active location (Revit's angle is from true north to project north). **To verify in Revit** on a model with a known true north.
-- **Diagnostics export** writes `job.json` (a complete Worker job: surfaces + analysable Spaces), `modelcheck.json` and `modelcheck.txt` to `%LOCALAPPDATA%\QuickDaylight\diagnostics\<time>_<project>\`. The job can be run offline with `QuickDaylight.Worker --job job.json`.
+- **Diagnostics export** writes `job.json` (a complete Worker job: surfaces + analysable Spaces), `modelcheck.json` and `modelcheck.txt` to `%LOCALAPPDATA%\QuickDaylight\diagnostics\<time>_<project>`. The job can be run offline with `QuickDaylight.Worker --job job.json`.
 
 ## 2026-11-24: Phase 2b – the Space tag reads ING_DA_sDA
 
@@ -192,8 +202,8 @@ Built and tested together (one Revit test round). *Partly superseded on 2026-11-
 
 - **Revit API references:** NuGet `Nice3point.Revit.Api.RevitAPI` / `RevitAPIUI`, the **oldest release of each year** (2025.0.2, 2026.0.4), with `ExcludeAssets="runtime"` so Revit's own DLLs are never copied. Building against the oldest update keeps the add-in from using API that only exists in later updates. CI builds both years without Revit installed.
 - **Build configurations:** `Debug`/`Release` = Revit 2025 (what the solution and CI build); `Debug R25`/`Release R25`, `Debug R26`/`Release R26` select the year. The year is also a compile constant (`REVIT2025`, `REVIT2026`).
-- **Package layout:** the add-in folder holds the add-in DLLs, `resources\` (shared parameter file, Space tag), `Worker\` (worker exe + `weather\DRY_2001-2010.epw`) and `bin\radiance\`. The Worker finds Radiance by searching upwards from its own folder, so the same layout works for the installer.
-- **Local deploy:** Debug builds copy the package to `%APPDATA%\Autodesk\Revit\Addins\<year>\QuickDaylight\` and the manifest to `…\Addins\<year>\`. Skipped on CI (`CI=true`) and in Release builds. Revit must be closed for the copy to replace loaded files, and restarted to load changes.
+- **Package layout:** the add-in folder holds the add-in DLLs, `resources` (shared parameter file, Space tag), `Worker` (worker exe + `weather\DRY_2001-2010.epw`) and `bin\radiance`. The Worker finds Radiance by searching upwards from its own folder, so the same layout works for the installer.
+- **Local deploy:** Debug builds copy the package to `%APPDATA%\Autodesk\Revit\Addins\<year>\QuickDaylight` and the manifest to `…\Addins\<year>`. Skipped on CI (`CI=true`) and in Release builds. Revit must be closed for the copy to replace loaded files, and restarted to load changes.
 - **Ribbon icons:** generated in code (coloured square with a short glyph), so no image files for now.
 
 ## 2026-11-24: Phase 2 planning

@@ -3,6 +3,9 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using QuickDaylight.Core;
 using Autodesk.Revit.DB;
 using QuickDaylight.Core.Jobs;
 using QuickDaylight.Core.Output;
@@ -20,6 +23,12 @@ internal sealed partial class DaylightWindow
         var p = NewPanel();
         p.Children.Add(Theme.Section("Level", first: true));
         p.Children.Add(LevelPicker());
+        if (_source.IsArk)
+        {
+            AddReportControls(p, "Export the current Room results as HTML, plan images and Excel.", _current.Count > 0);
+            return p;
+        }
+
         p.Children.Add(Theme.Muted("The plan shows each Space's category from its latest result."));
         p.Children.Add(Theme.Row(
             Theme.Row(Theme.Swatch(PlanView.CategoryColor("Passed")), Theme.Text("Passed")),
@@ -82,18 +91,28 @@ internal sealed partial class DaylightWindow
         p.Children.Add(Theme.Row(write));
         p.Children.Add(Theme.Muted("Spaces that cannot be analysed (no windows, not enclosed, excluded) get that status and no sDA. One Revit undo step."));
 
-        // Report.
+        AddReportControls(p, "A folder with report.html (print to PDF), plan images with the heatmap and an Excel file, from the results written to the model.", enabled: true);
+        return p;
+    }
+
+    private void AddReportControls(StackPanel p, string description, bool enabled)
+    {
         p.Children.Add(Theme.Section("Report"));
-        p.Children.Add(Theme.Text("A folder with report.html (print to PDF), plan images with the heatmap and an Excel file, from the results written to the model."));
+        p.Children.Add(Theme.Text(description));
         var export = Theme.Secondary("Export report…");
+        export.IsEnabled = enabled;
         export.Margin = new Thickness(0, 8, 8, 0);
         export.Click += (_, _) => Export();
         p.Children.Add(Theme.Row(export));
-        return p;
     }
 
     private void WriteToModel(List<StoredRoom> rooms, WriteOptions options)
     {
+        if (_source.IsArk)
+        {
+            return;
+        }
+
         // Each Space keeps the date and template of the run it came from; pruned runs are described by the room itself.
         var results = new List<(SpaceResult, RunResult)>();
         foreach (var group in rooms.GroupBy(r => r.RunId))
@@ -157,7 +176,9 @@ internal sealed partial class DaylightWindow
         (string Folder, string HtmlFile, string Summary) export;
         try
         {
-            export = ExportCommand.Export(_doc, _link.Name, _extraction, picker.FolderName);
+            export = _source.IsArk
+                ? ExportArkReport(picker.FolderName)
+                : ExportCommand.Export(_doc, _source.Name, _extraction, picker.FolderName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Autodesk.Revit.Exceptions.ApplicationException)
         {
@@ -174,5 +195,87 @@ internal sealed partial class DaylightWindow
         {
             Process.Start(new ProcessStartInfo(export.HtmlFile) { UseShellExecute = true });
         }
+    }
+
+    private (string Folder, string HtmlFile, string Summary) ExportArkReport(string parentFolder)
+    {
+        var (name, folder) = ExportCommand.CreateReportFolder(_doc.Title, parentFolder);
+        var rows = _extraction.Spaces.Where(s => s.Space.Location is not null)
+            .OrderBy(s => s.Space.Level?.ProjectElevation ?? 0)
+            .ThenBy(s => SpaceParameters.Number(s.Space), StringComparer.OrdinalIgnoreCase)
+            .Select(s =>
+            {
+                var id = s.Space.UniqueId;
+                var result = _current.GetValueOrDefault(id);
+                var status = result is not null ? "Current"
+                    : _stale.Contains(id) ? "Outdated (model changed)"
+                    : s.Analysable ? "Not run yet" : Reason(s);
+                return new ReportRow(
+                    s.Space.Level?.Name ?? "",
+                    SpaceParameters.Number(s.Space),
+                    SpaceParameters.Name(s.Space),
+                    s.Settings.Usage.ToString(),
+                    s.FloorArea > 0 ? Math.Round(s.FloorArea, 2) : null,
+                    s.GlassArea > 0 ? Math.Round(s.GlassArea, 2) : null,
+                    result?.SdaPercent,
+                    result?.Category ?? "",
+                    status,
+                    result is null ? "" : TemplateOf(result),
+                    result?.Result.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm") ?? "");
+            })
+            .ToList();
+
+        var images = new List<ReportImage>();
+        foreach (var level in _levels)
+        {
+            var data = BuildPlan(level);
+            if (data is null || !data.Rooms.Any(room => _current.ContainsKey(room.Id)))
+            {
+                continue;
+            }
+
+            var file = $"plan_{images.Count + 1:00}.png";
+            WriteArkPlan(Path.Combine(folder, file), data);
+            images.Add(new ReportImage(level.Name, file));
+        }
+
+        var runInfo = _current.Values
+            .Select(result => $"{TemplateOf(result)} · {result.Result.WeatherFile} · {result.Result.Engine}")
+            .Distinct().Order().ToList();
+        var report = new ReportData(_doc.Title, _source.Name, DateTimeOffset.Now, string.Join(" / ", runInfo),
+            _extraction.Report.NorthAngleDegrees, images, rows)
+        {
+            ZoneName = _source.ZoneName,
+        };
+        return ExportCommand.WriteReport(name, folder, report, new StringBuilder());
+    }
+
+    private void WriteArkPlan(string path, PlanData data)
+    {
+        const int width = 1600;
+        const int height = 900;
+        var plan = new PlanView { ZoneNames = _source.ZoneNames };
+        var footer = new TextBlock
+        {
+            Text = Disclaimer.Text,
+            Margin = new Thickness(20, 8, 20, 8),
+            FontSize = 14,
+            Foreground = Theme.Brush(Theme.DarkSlate),
+        };
+        var layout = new DockPanel { Background = Theme.Brush(Theme.GhostWhite) };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        layout.Children.Add(footer);
+        layout.Children.Add(plan);
+        var size = new System.Windows.Size(width, height);
+        layout.Measure(size);
+        layout.Arrange(new System.Windows.Rect(size));
+        plan.Show(data, _current, _stale, fit: true);
+        layout.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(layout);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(path);
+        encoder.Save(stream);
     }
 }

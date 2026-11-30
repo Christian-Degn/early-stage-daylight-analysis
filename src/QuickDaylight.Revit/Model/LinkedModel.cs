@@ -41,6 +41,14 @@ internal sealed class LinkedModel
 
     public string Name => Document.Title;
 
+    public static bool HasRooms(Document host) => new FilteredElementCollector(host)
+        .OfClass(typeof(RevitLinkInstance))
+        .Cast<RevitLinkInstance>()
+        .Any(link => link.GetLinkDocument() is { } doc && CountRooms(doc) > 0);
+
+    private static int CountRooms(Document doc) => new FilteredElementCollector(doc)
+        .OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType().GetElementCount();
+
     /// <summary>
     /// Picks the linked model with rooms: the only one, the one used last in this session, or asks the user.
     /// Returns null (after telling the user) if there is none or the user cancels.
@@ -53,7 +61,7 @@ internal sealed class LinkedModel
             .Cast<RevitLinkInstance>()
             .Select(l => (Link: l, Doc: l.GetLinkDocument()))
             .Where(x => x.Doc is not null)
-            .Select(x => (x.Link, Doc: x.Doc!, Rooms: new FilteredElementCollector(x.Doc).OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType().GetElementCount()))
+            .Select(x => (x.Link, Doc: x.Doc!, Rooms: CountRooms(x.Doc)))
             .Where(x => !requireRooms || x.Rooms > 0)
             .OrderByDescending(x => x.Rooms)
             .ToList();
@@ -173,6 +181,4 @@ internal sealed class LinkedModel
         return result;
     }
 
-    /// <summary>Room containing a point given in link coordinates (final phase).</summary>
-    public Room? RoomAt(XYZ linkPoint) => Phase is null ? Document.GetRoomAtPoint(linkPoint) : Document.GetRoomAtPoint(linkPoint, Phase);
 }

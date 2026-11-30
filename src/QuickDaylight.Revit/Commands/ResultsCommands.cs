@@ -250,9 +250,7 @@ public sealed class ExportCommand : IExternalCommand
     /// <summary>Writes the report folder (HTML, plan images, Excel) from the results written to the Spaces.</summary>
     internal static (string Folder, string HtmlFile, string Summary) Export(Document doc, string linkName, Extraction extraction, string parentFolder)
     {
-        var name = string.Concat((doc.Title.Length > 0 ? doc.Title : "project").Split(Path.GetInvalidFileNameChars()));
-        var folder = Path.Combine(parentFolder, $"{name}_dagslys_{DateTime.Now:yyyy-MM-dd_HHmm}");
-        Directory.CreateDirectory(folder);
+        var (name, folder) = CreateReportFolder(doc.Title, parentFolder);
 
         // Areas and glass areas come from the extraction; results from the Space parameters.
         var settings = ProjectSettings.Load(doc);
@@ -328,7 +326,22 @@ public sealed class ExportCommand : IExternalCommand
         var runInfo = rows.Select(r => r.Preset).Where(p => p.Length > 0).Distinct().ToList() is { Count: > 0 } presets
             ? $"Preset {string.Join(" / ", presets)} · weather file DRY_2001-2010.epw (unless changed) · Radiance (CPU)"
             : "No results yet";
-        var html = HtmlReport.Build(new ReportData(doc.Title, linkName, DateTimeOffset.Now, runInfo, extraction.Report.NorthAngleDegrees, images, rows));
+        return WriteReport(name, folder, new ReportData(doc.Title, linkName, DateTimeOffset.Now, runInfo,
+            extraction.Report.NorthAngleDegrees, images, rows), log);
+    }
+
+    internal static (string Name, string Folder) CreateReportFolder(string title, string parentFolder)
+    {
+        var name = string.Concat((title.Length > 0 ? title : "project").Split(Path.GetInvalidFileNameChars()));
+        var folder = Path.Combine(parentFolder, $"{name}_dagslys_{DateTime.Now:yyyy-MM-dd_HHmm}");
+        Directory.CreateDirectory(folder);
+        return (name, folder);
+    }
+
+    internal static (string Folder, string HtmlFile, string Summary) WriteReport(
+        string name, string folder, ReportData data, System.Text.StringBuilder log)
+    {
+        var html = HtmlReport.Build(data);
         var htmlFile = Path.Combine(folder, "report.html");
         File.WriteAllText(htmlFile, html, new System.Text.UTF8Encoding(true));
 
@@ -338,7 +351,7 @@ public sealed class ExportCommand : IExternalCommand
                 Path.Combine(folder, $"{name}_dagslys.xlsx"),
                 "Dagslys",
                 Header,
-                rows.Select(r => (IReadOnlyList<object?>)[r.Level, r.Number, r.Name, r.Usage, r.Area, r.GlassArea, r.GlassRatio is { } g ? Math.Round(g, 1) : null, r.Sda, r.Category, r.Status, r.Preset, "", r.LastRun])
+                data.Rows.Select(r => (IReadOnlyList<object?>)[r.Level, r.Number, r.Name, r.Usage, r.Area, r.GlassArea, r.GlassRatio is { } g ? Math.Round(g, 1) : null, r.Sda, r.Category, r.Status, r.Preset, "", r.LastRun])
                     .Append([QuickDaylight.Core.Disclaimer.Text]),
                 [10, 10, 28, 12, 10, 14, 15, 9, 16, 10, 9, 8, 22]);
         }
@@ -347,7 +360,7 @@ public sealed class ExportCommand : IExternalCommand
             log.AppendLine($"⚠ Excel file not written: {ex.Message}");
         }
 
-        var summary = $"Report written to\n{folder}\n\n{images.Count} plan image(s), {rows.Count} Spaces.\n{log}";
+        var summary = $"Report written to\n{folder}\n\n{data.Images.Count} plan image(s), {data.Rows.Count} {data.ZoneName}s.\n{log}";
         return (folder, htmlFile, summary);
     }
 

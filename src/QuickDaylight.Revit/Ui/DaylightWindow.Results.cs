@@ -165,7 +165,7 @@ internal sealed partial class DaylightWindow
 
             p.Children.Add(Theme.Text(level.Name, bold: true));
             p.Children.Add(Theme.Muted((outdated > 0 ? $"{outdated} result(s) outdated (model changed). " : "") + (results.Count == 0
-                ? $"{level.Analysable} analysable Spaces, no current results."
+                ? $"{level.Analysable} analysable {_source.ZoneNames}, no current results."
                 : $"{results.Count} of {level.Analysable} analysed: {results.Count(r => r.Category == "Passed")} Passed, {results.Count(r => r.Category == "Uncertain")} Uncertain, " +
                   $"{results.Count(r => r.Category == "Underperforming")} Underperforming. Latest {results.Max(r => r.Result.Started).LocalDateTime:dd-MM-yyyy HH:mm}.")));
         }
@@ -207,7 +207,7 @@ internal sealed partial class DaylightWindow
         var title = run.Name is { Length: > 0 } ? run.Name : "(unnamed)";
         stack.Children.Add(Theme.Text($"{run.Started.LocalDateTime:dd-MM-yyyy HH:mm}  ·  {title}", bold: run.Name is { Length: > 0 }));
         var categories = run.Rooms.GroupBy(r => r.Category).ToDictionary(g => g.Key, g => g.Count());
-        stack.Children.Add(Theme.Muted($"{(run.Level.Length > 0 ? run.Level + " · " : "")}{run.Rooms.Count} Spaces · {(run.Template.Length > 0 ? run.Template : run.Preset)} · " +
+        stack.Children.Add(Theme.Muted($"{(run.Level.Length > 0 ? run.Level + " · " : "")}{run.Rooms.Count} {_source.ZoneNames} · {(run.Template.Length > 0 ? run.Template : run.Preset)} · " +
                                        $"{categories.GetValueOrDefault("Passed")}/{categories.GetValueOrDefault("Uncertain")}/{categories.GetValueOrDefault("Underperforming")} P/U/U"));
 
         var nameBox = new TextBox { Text = run.Name ?? "", Width = 190, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 8, 0) };

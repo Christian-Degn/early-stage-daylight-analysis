@@ -32,7 +32,10 @@ public sealed record ReportData(
     string RunInfo,
     double NorthAngleDegrees,
     IReadOnlyList<ReportImage> Images,
-    IReadOnlyList<ReportRow> Rows);
+    IReadOnlyList<ReportRow> Rows)
+{
+    public string ZoneName { get; init; } = "Space";
+}
 
 /// <summary>
 /// The study report (brief section 8.3, export): a self-contained HTML page with the disclaimer, run data, plan
@@ -69,7 +72,7 @@ public static class HtmlReport
         sb.Append(CultureInfo.InvariantCulture, $"<div class=\"disclaimer\">{E(Disclaimer.Text)}</div>");
         sb.Append("<table class=\"meta\">");
         sb.Append(CultureInfo.InvariantCulture, $"<tr><td>Date</td><td>{d.Created:yyyy-MM-dd HH:mm}</td></tr>");
-        sb.Append(CultureInfo.InvariantCulture, $"<tr><td>Linked model</td><td>{E(d.LinkedModel)}</td></tr>");
+        sb.Append(CultureInfo.InvariantCulture, $"<tr><td>{(d.ZoneName == "Room" ? "Open model" : "Linked model")}</td><td>{E(d.LinkedModel)}</td></tr>");
         sb.Append(CultureInfo.InvariantCulture, $"<tr><td>Analysis</td><td>{E(d.RunInfo)}</td></tr>");
         sb.Append(CultureInfo.InvariantCulture, $"<tr><td>True north</td><td>{E(ModelCheckReportNorth(d.NorthAngleDegrees))}</td></tr>");
         sb.Append("<tr><td>Metric</td><td>sDA: share of points with daylight ≥ 300 lux in at least 50 % of the 4380 brightest hours. Categories: Passed ≥ 60 %, Uncertain 40–59 %, Underperforming &lt; 40 %.</td></tr>");
@@ -99,7 +102,7 @@ public static class HtmlReport
             }
         }
 
-        sb.Append("<h2>Results per Space</h2><table class=\"results\"><tr>");
+        sb.Append(CultureInfo.InvariantCulture, $"<h2>Results per {E(d.ZoneName)}</h2><table class=\"results\"><tr>");
         foreach (var h in new[] { "Level", "Number", "Name", "Usage", "Area m²", "Glass m²", "Glass/floor %", "sDA %", "Category", "Status", "Preset", "Last run" })
         {
             sb.Append(CultureInfo.InvariantCulture, $"<th>{E(h)}</th>");

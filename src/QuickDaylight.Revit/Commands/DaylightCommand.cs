@@ -23,6 +23,15 @@ public sealed class DaylightCommand : IExternalCommand
             return Result.Cancelled;
         }
 
+        var hasRooms = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Rooms)
+            .WhereElementIsNotElementType().GetElementCount() > 0;
+        if (hasRooms && !LinkedModel.HasRooms(doc))
+        {
+            var source = new AnalysisSource(doc, null);
+            new DaylightWindow(uiapp, source, Extractor.Run(source), null).ShowDialog();
+            return Result.Succeeded;
+        }
+
         string? note = null;
         if (!SpaceParameters.IsSetUp(doc))
         {
@@ -35,7 +44,7 @@ public sealed class DaylightCommand : IExternalCommand
             note = $"The project was set up for Dagslys (shared parameters on Spaces, Space tag, heatmap region types){(report.Warnings > 0 ? $" with {report.Warnings} warning(s)" : "")}.";
         }
 
-        var link = LinkedModel.Select(uiapp, doc, requireRooms: false);
+        var link = LinkedModel.Select(uiapp, doc, requireRooms: hasRooms);
         if (link is null)
         {
             return Result.Cancelled;
@@ -54,7 +63,7 @@ public sealed class DaylightCommand : IExternalCommand
             }
         }
 
-        new DaylightWindow(uiapp, doc, link, extraction, note).ShowDialog();
+        new DaylightWindow(uiapp, new AnalysisSource(doc, link), extraction, note).ShowDialog();
         return Result.Succeeded;
     }
 }

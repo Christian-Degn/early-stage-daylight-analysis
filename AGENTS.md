@@ -8,7 +8,7 @@ Read these first:
 
 - `docs/BRIEF.md` – the original brief. It was written for Claude Code; read "you" as the coding agent.
 - `docs/DECISIONS.md` – every decision not in the brief, **newest first**. The newest entries describe the current design.
-- `docs/PLAN-UI.md` – the agreed UI plan (steps 1–2 are done, step 3 is next).
+- `docs/PLAN-UI.md` – the agreed UI plan (steps 1–2 are tested, step 3 is implemented and awaits a Revit test).
 - `docs/VALIDATION.md`, `README.md` – validation approach, build and run.
 
 ## Working rules (from the user)
@@ -26,11 +26,11 @@ Read these first:
 - **After a test round the user just says "done".** Then read the results yourself (only possible on the user's PC,
   see "Environments"):
   - run reports: `%LOCALAPPDATA%\QuickDaylight\runs\<newest>\report.txt` and `results.json`;
-  - the local result store: `%LOCALAPPDATA%\QuickDaylight\projects\<model key>\` (`latest.json`, `runs\*.json`, `analysis.json`, `window.json`);
+  - the local result store: `%LOCALAPPDATA%\QuickDaylight\projects\<model key>` (`latest.json`, `runs\*.json`, `analysis.json`, `window.json`);
   - the newest Revit journal: `%LOCALAPPDATA%\Autodesk\Revit\Autodesk Revit 2026\Journals\journal.NNNN.txt`
     (add-in errors show as "External event handler … failed" or "Managed exception"; "Assembly version conflict" and
     "Invalid long description format" lines come from other add-ins / version skew and are harmless);
-  - Diagnostics exports: `%LOCALAPPDATA%\QuickDaylight\diagnostics\<newest>\` (`job.json` runs offline with the Worker).
+  - Diagnostics exports: `%LOCALAPPDATA%\QuickDaylight\diagnostics\<newest>` (`job.json` runs offline with the Worker).
 - Commit and push to `main` after each batch (GitHub repo `Christian-Degn/early-stage-daylight-analysis`, private).
   CI (`.github/workflows/build.yml`, Windows) must pass.
 - **Data rules:** the bundled weather file `resources/weather/DRY_2001-2010.epw` and the logo
@@ -61,7 +61,7 @@ dotnet build src/QuickDaylight.Revit -c "Release R26"   # the 2026 add-in must a
 
 - Warnings are errors (`Directory.Build.props`), nullable is on.
 - **Deploy** = the Debug builds, which copy themselves (with the Worker and Radiance) to
-  `%APPDATA%\Autodesk\Revit\Addins\2025|2026\QuickDaylight\`:
+  `%APPDATA%\Autodesk\Revit\Addins\2025|2026\QuickDaylight`:
   `dotnet build src/QuickDaylight.Revit -c Debug` and `-c "Debug R26"`.
   **Revit must be closed** (it locks the DLLs): check `Get-Process Revit` (a closing Revit can linger for a few
   seconds), then compare the SHA-256 of the built and the deployed `QuickDaylight.Revit.dll`.
@@ -119,7 +119,7 @@ dotnet build src/QuickDaylight.Revit -c "Release R26"   # the 2026 add-in must a
 
 ## Test models
 
-- `S:\2026\2026213 Vejlsøvej 25 - Silkeborg Kommune\10_Tegninger\` – ARK `00_ARK\Revit\VEJ_K01_F2_ARK.rvt`,
+- `S:\2026\2026213 Vejlsøvej 25 - Silkeborg Kommune\10_Tegninger` – ARK `00_ARK\Revit\VEJ_K01_F2_ARK.rvt`,
   VENT `04_VENT\VEJ_K08_F2_VENT.rvt`. The user tests on **copies**; these are not validation projects. True north is
   not set. Only the ground floor (`INS_03_FG_Stue`) has Spaces: 82 Spaces, 50 analysable.
 
@@ -133,25 +133,23 @@ Done and tested in Revit 2026 on the Vejlsøvej VENT copy:
 - PLAN-UI step 1: local result store, level-based runs, run names, change since the previous run (±3 points = "≈ unchanged").
 - PLAN-UI step 2: the Dagslys window, Early stage / Documentation templates, building context in the plan.
 
-**Built and deployed, not yet tested in Revit** (commit `57882da`): outdated results hidden via model fingerprints.
-Checklist for the user: open Dagslys – all earlier results show as "model changed" (they have no fingerprints); run
-the ground floor; close and reopen the window – the heatmap is still there; change a material on the Model tab – the
-results turn "model changed"; Documentation does not write outdated results.
+The stale-result fix (commit `57882da`) was tested in Revit 2026 on 2026-11-30. Two ground-floor runs each
+saved fingerprints for all 50 Spaces; the building fingerprint changed between runs, with all room fingerprints
+unchanged. The user completed the heatmap and Documentation checks. No add-in exception was found in the journal.
+
+**PLAN-UI step 3 implemented; Revit test pending:** ARK mode uses the host Rooms and geometry when there is no
+loaded room-bearing link. The active view phase is used when available, otherwise the final phase. Room settings,
+material overrides and results are local. Report export uses the local results and renders plans without Revit
+model writes.
 
 ## Next tasks (in order)
 
-1. **Read the result of the fingerprint test round** when the user says "done", and fix what it shows. Watch for
-   results turning outdated without a model change (extraction not reproducible to 1 mm between sessions): if so,
-   compare two Diagnostics `job.json` files from different sessions.
-2. **PLAN-UI step 3 – ARK design mode** (`docs/PLAN-UI.md`, "ARK model"): when the open model has Rooms and no linked
-   model with rooms, the zones are the Rooms of the open model and the geometry is the open model itself (no link).
-   **Nothing is written to the model:** no Setup, no shared parameters, no tags, no Extensible Storage; material
-   overrides and settings go to the local store instead of `ProjectSettings`. The Documentation tab is hidden or
-   limited to the report. Plan: make the extractor take an "analysis source" (host Spaces + link geometry, or host
-   Rooms + host geometry); move `OverrideSet` storage behind an interface (project vs local store); keep the
-   fingerprint logic as is. Give the user a short plan before starting.
-3. **Calibrate the Documentation template** (PLAN-UI step 4) against Grasshopper/Honeybee and LightStanza results on
-   the reference projects (Viby Bakke, Real Bright II, 2025.396); the user provides the results. Record the chosen
-   values and the comparison in `docs/VALIDATION.md` and `docs/DECISIONS.md`.
-4. Open items for the user to decide: ground reflectance 0.20 vs 0.10; final heatmap band colours (provisional);
-   code-signing certificate (postponed); Accelerad/OptiX licence check before phase 5 (GPU).
+1. Read the ARK and VENT test round results when the user says "done"; fix any issues it reveals.
+2. **Phase 5 – Accelerad/OptiX GPU backend.** The user prioritised GPU support ahead of Documentation-template
+   calibration on 2026-11-30. Check the Accelerad and NVIDIA OptiX licences before bundling. Implement engine
+   selection, the GPU self-test, CPU fallback and GPU/CPU comparison as specified in the brief. Start with the
+   existing CPU reference and validation fixtures.
+3. **Calibrate the Documentation template** against Grasshopper/Honeybee and LightStanza results on the
+   reference projects (Viby Bakke, Real Bright II, 2025.396); the user provides the results. Record comparisons
+   in `docs/VALIDATION.md` and decisions in `docs/DECISIONS.md`.
+4. Remaining decisions: ground reflectance 0.20 vs 0.10; final heatmap band colours; code-signing certificate.

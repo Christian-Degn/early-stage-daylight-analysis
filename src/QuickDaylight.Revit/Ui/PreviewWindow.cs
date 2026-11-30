@@ -1,3 +1,4 @@
+using System.IO;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -12,6 +13,7 @@ using QuickDaylight.Core.Analysis;
 using QuickDaylight.Core.Materials;
 using QuickDaylight.Core.Model;
 using QuickDaylight.Core.Output;
+using QuickDaylight.Core.Store;
 using QuickDaylight.Core.Simplifier;
 using QuickDaylight.Revit.Model;
 using DB = Autodesk.Revit.DB;
@@ -57,7 +59,8 @@ internal sealed class PreviewWindow
 
     private readonly UIApplication _uiapp;
     private readonly DB.Document _doc;
-    private readonly LinkedModel _link;
+    private readonly AnalysisSource _source;
+    private readonly Func<string, StoredRoom?>? _currentResult;
     private readonly Window _window;
     private readonly Viewport3D _viewport = new() { ClipToBounds = true };
     private readonly Canvas _overlay = new() { IsHitTestVisible = false };
@@ -86,16 +89,28 @@ internal sealed class PreviewWindow
     private Point _mouseLast;
     private bool _dragging;
 
+    public PreviewWindow(UIApplication uiapp, DB.Document doc, LinkedModel link)
+        : this(uiapp, new AnalysisSource(doc, link))
+    {
+    }
+
     /// <param name="host">
     /// The Dagslys window when the preview is its Model tab: the window then shows <see cref="View"/> and
     /// <see cref="PanelContent"/>, provides the extraction (<see cref="Load"/>) and forwards keys (<see cref="HandleKey"/>).
     /// Null for the classic Preview command, which gets its own window.
     /// </param>
-    public PreviewWindow(UIApplication uiapp, DB.Document doc, LinkedModel link, Window? host = null)
+    public PreviewWindow(UIApplication uiapp, AnalysisSource source, Window? host = null, Func<string, StoredRoom?>? currentResult = null)
     {
         _uiapp = uiapp;
-        _doc = doc;
-        _link = link;
+        _doc = source.Host;
+        _source = source;
+        _currentResult = currentResult;
+        if (_source.IsArk)
+        {
+            _show.ItemsSource = ShowLabels.Select(label => label.Replace("Spaces", "Rooms", StringComparison.Ordinal)).ToList();
+            _show.SelectedIndex = 0;
+        }
+
         _viewport.Camera = _camera;
         _viewport.Children.Add(_scene);
         _overlay.Children.Add(_band);
@@ -215,7 +230,7 @@ internal sealed class PreviewWindow
         panel.Children.Add(_north);
         var northBox = new TextBox { Width = 60 };
         var setNorth = WindowHelper.Button("Set");
-        var resetNorth = WindowHelper.Button("From link");
+        var resetNorth = WindowHelper.Button(_source.IsArk ? "From model" : "From link");
         setNorth.Click += (_, _) =>
         {
             if (TryValue(northBox.Text, -360, 360, out var deg))
@@ -263,7 +278,7 @@ internal sealed class PreviewWindow
         _window.Cursor = Cursors.Wait;
         try
         {
-            extraction = Extractor.Run(_doc, _link);
+            extraction = Extractor.Run(_source);
         }
         finally
         {
@@ -277,6 +292,16 @@ internal sealed class PreviewWindow
         }
 
         Extracted?.Invoke(extraction);
+        RefreshResults();
+    }
+
+    public void RefreshResults()
+    {
+        if (_source.IsArk && SpacesMode && Mode != ShowMode.SpaceUsage)
+        {
+            BuildScene();
+            ShowSelection();
+        }
     }
 
     private void SetExtraction(Extraction extraction)
@@ -295,21 +320,21 @@ internal sealed class PreviewWindow
     private void UpdateInfo()
     {
         var r = _extraction.Report;
-        var overrides = ProjectSettings.Load(_doc).Overrides;
-        _north.Text = $"True north: {ModelCheckReport.NorthText(r.NorthAngleDegrees)}" + (overrides.NorthAngleDegrees is null ? " (from the linked model)" : " (override)");
+        var overrides = _source.LoadOverrides();
+        _north.Text = $"True north: {ModelCheckReport.NorthText(r.NorthAngleDegrees)}" + (overrides.NorthAngleDegrees is null ? (_source.IsArk ? " (from the open model)" : " (from the linked model)") : " (override)");
 
         var sb = new StringBuilder();
-        sb.AppendLine($"Spaces: {r.SpaceCount}, analysable {r.AnalysableCount} · windows/glazing: {r.WindowCount}");
+        sb.AppendLine($"{_source.ZoneNames}: {r.SpaceCount}, analysable {r.AnalysableCount} · windows/glazing: {r.WindowCount}");
         var noWindows = r.Issues.Count(i => i.Code == IssueCode.NoWindows);
-        var notEnclosed = r.Issues.Count(i => i.Code == IssueCode.SpaceNotEnclosed);
+        var notEnclosed = r.Issues.Count(i => i.Code is IssueCode.SpaceNotEnclosed or IssueCode.RoomNotEnclosed);
         if (noWindows > 0)
         {
-            sb.AppendLine($"⚠ {noWindows} Spaces without windows");
+            sb.AppendLine($"⚠ {noWindows} {_source.ZoneNames} without windows");
         }
 
         if (notEnclosed > 0)
         {
-            sb.AppendLine($"⚠ {notEnclosed} Spaces not enclosed");
+            sb.AppendLine($"⚠ {notEnclosed} {_source.ZoneNames} not enclosed");
         }
 
         sb.AppendLine($"Overrides in this project: {overrides.Count}");
@@ -605,7 +630,7 @@ internal sealed class PreviewWindow
         {
             foreach (var usage in new[] { SpaceUsage.Bolig, SpaceUsage.Arbejdsrum })
             {
-                var spaces = _extraction.Spaces.Where(s => s.Floor is not null && SpaceParameters.GetUsage(s.Space) == usage).Select(s => s.Space.UniqueId).ToList();
+                var spaces = _extraction.Spaces.Where(s => s.Floor is not null && s.Settings.Usage == usage).Select(s => s.Space.UniqueId).ToList();
                 Entry(UsageColor(usage), $"{usage} – {spaces.Count}", () => SelectSpaces(spaces, Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
             }
         }
@@ -662,9 +687,13 @@ internal sealed class PreviewWindow
     private static WColor UsageColor(SpaceUsage usage) => usage == SpaceUsage.Arbejdsrum ? WColor.FromRgb(120, 160, 230) : WColor.FromRgb(240, 180, 120);
 
     private WColor SpaceColor(ExtractedSpace s) =>
-        Mode == ShowMode.SpaceUsage ? UsageColor(SpaceParameters.GetUsage(s.Space))
+        Mode == ShowMode.SpaceUsage ? UsageColor(s.Settings.Usage)
         : !s.Analysable ? WColor.FromRgb(200, 200, 200)
-        : CategoryColor(SpaceParameters.GetText(s.Space, ParameterSchema.Category));
+        : CategoryColor(Category(s));
+
+    private string? Category(ExtractedSpace zone) => _source.IsArk
+        ? _currentResult?.Invoke(zone.Space.UniqueId)?.Category
+        : SpaceParameters.GetText(zone.Space, ParameterSchema.Category);
 
     private Model3D NorthArrow()
     {
@@ -1002,12 +1031,20 @@ internal sealed class PreviewWindow
             }
             else if (_selectedElements.Count is > 0 and <= 500)
             {
-                var references = _extraction.Sources.Where(s => _selectedElements.Contains(s.ElementUid)).Select(s => s.ElementId).Distinct()
-                    .Select(id => _link.Document.GetElement(new DB.ElementId(id)))
-                    .Where(e => e is not null)
-                    .Select(e => new DB.Reference(e).CreateLinkReference(_link.Instance))
-                    .ToList();
-                selection.SetReferences(references);
+                var ids = _extraction.Sources.Where(s => _selectedElements.Contains(s.ElementUid))
+                    .Select(s => new DB.ElementId(s.ElementId)).Distinct().ToList();
+                if (_source.Link is { } link)
+                {
+                    var references = ids.Select(id => link.Document.GetElement(id))
+                        .Where(e => e is not null)
+                        .Select(e => new DB.Reference(e).CreateLinkReference(link.Instance))
+                        .ToList();
+                    selection.SetReferences(references);
+                }
+                else
+                {
+                    selection.SetElementIds(ids);
+                }
             }
         }
         catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or ArgumentException)
@@ -1033,7 +1070,7 @@ internal sealed class PreviewWindow
         {
             _selectionPanel.Children.Add(new TextBlock
             {
-                Text = SpacesMode ? "Select Spaces to edit usage, exclusion, glass and merge group." : "Select surfaces or windows to edit reflectance, glass LT or simplification.",
+                Text = SpacesMode ? $"Select {_source.ZoneNames} to edit usage, exclusion, glass and merge group." : "Select surfaces or windows to edit reflectance, glass LT or simplification.",
                 Foreground = Brushes.Gray,
                 TextWrapping = TextWrapping.Wrap,
             });
@@ -1042,7 +1079,7 @@ internal sealed class PreviewWindow
 
     private void ShowElements()
     {
-        var overrides = ProjectSettings.Load(_doc).Overrides;
+        var overrides = _source.LoadOverrides();
         var indices = Enumerable.Range(0, _extraction.Sources.Count).Where(i => _selectedElements.Contains(_extraction.Sources[i].ElementUid)).ToList();
         var sources = indices.Select(i => _extraction.Sources[i]).ToList();
         var glassIdx = indices.Where(i => _extraction.Sources[i].IsGlass).ToList();
@@ -1196,9 +1233,10 @@ internal sealed class PreviewWindow
         if (spaces.Count == 1)
         {
             var s = spaces[0];
-            var sda = SpaceParameters.GetText(s.Space, ParameterSchema.TagParameter);
-            info.AppendLine($"Space {s.Label}");
-            info.AppendLine($"sDA: {(string.IsNullOrEmpty(sda) ? "–" : sda)} {SpaceParameters.GetText(s.Space, ParameterSchema.Category)}");
+            var sda = _source.IsArk ? _currentResult?.Invoke(s.Space.UniqueId)?.SdaPercent.ToString(CultureInfo.InvariantCulture)
+                : SpaceParameters.GetText(s.Space, ParameterSchema.TagParameter);
+            info.AppendLine($"{_source.ZoneName} {s.Label}");
+            info.AppendLine($"sDA: {(string.IsNullOrEmpty(sda) ? "–" : sda)} {Category(s)}");
             info.AppendLine($"Area {s.FloorArea:0.0} m² · glass {s.GlassArea:0.00} m² · {s.ExteriorGlazing} windows");
             if (!s.Analysable)
             {
@@ -1207,19 +1245,21 @@ internal sealed class PreviewWindow
         }
         else
         {
-            info.AppendLine($"{spaces.Count} Spaces: {string.Join(", ", spaces.Take(8).Select(s => s.Label))}{(spaces.Count > 8 ? " …" : "")}");
+            info.AppendLine($"{spaces.Count} {_source.ZoneNames}: {string.Join(", ", spaces.Take(8).Select(s => s.Label))}{(spaces.Count > 8 ? " …" : "")}");
         }
 
         _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
         _selectionPanel.Children.Add(new TextBlock { Text = "Changes apply at once.", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0) });
 
-        var usages = spaces.Select(s => SpaceParameters.GetUsage(s.Space)).Distinct().ToList();
+        var usages = spaces.Select(s => s.Settings.Usage).Distinct().ToList();
         var usage = new ComboBox { ItemsSource = new[] { "(mixed)", "Bolig", "Arbejdsrum" }, SelectedIndex = usages.Count == 1 ? (usages[0] == SpaceUsage.Arbejdsrum ? 2 : 1) : 0, Width = 140 };
         usage.SelectionChanged += (_, _) =>
         {
             if (usage.SelectedIndex > 0)
             {
-                EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.Usage, (string)usage.SelectedItem));
+                var value = usage.SelectedIndex == 2 ? SpaceUsage.Arbejdsrum : SpaceUsage.Bolig;
+                EditZones(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.Usage, value.ToString()),
+                    settings => settings with { Usage = value });
             }
         };
 
@@ -1228,17 +1268,20 @@ internal sealed class PreviewWindow
         exclude.Click += (_, _) =>
         {
             var value = exclude.IsChecked == true;
-            EditSpaces(spaces, s => s.Space.get_Parameter(ParameterSchema.Exclude.Guid)?.Set(value ? 1 : 0));
+            EditZones(spaces, s => s.Space.get_Parameter(ParameterSchema.Exclude.Guid)?.Set(value ? 1 : 0),
+                settings => settings with { Excluded = value });
         };
 
         var glassNames = new[] { "(mixed)", "(default)" }.Concat(Glass.Types.Select(t => t.Name)).ToList();
-        var glasses = spaces.Select(s => Glass.Find(SpaceParameters.GetText(s.Space, ParameterSchema.GlassOverride))?.Name ?? "(default)").Distinct().ToList();
+        var glasses = spaces.Select(s => Glass.Find(s.Settings.Glass)?.Name ?? "(default)").Distinct().ToList();
         var glass = new ComboBox { ItemsSource = glassNames, SelectedIndex = glasses.Count == 1 ? glassNames.IndexOf(glasses[0]) : 0, Width = 160 };
         glass.SelectionChanged += (_, _) =>
         {
             if (glass.SelectedIndex > 0)
             {
-                EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, glass.SelectedIndex == 1 ? "" : (string)glass.SelectedItem));
+                var value = glass.SelectedIndex == 1 ? null : (string)glass.SelectedItem;
+                EditZones(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, value ?? ""),
+                    settings => settings with { Glass = value });
             }
         };
 
@@ -1252,9 +1295,11 @@ internal sealed class PreviewWindow
         var merge = WindowHelper.Button("Merge selected");
         merge.IsEnabled = spaces.Count > 1;
         var name = MergeSuggestions.GroupName(spaces.Select(s => SpaceParameters.Number(s.Space)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
-        merge.Click += (_, _) => EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, name));
+        merge.Click += (_, _) => EditZones(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, name),
+            settings => settings with { MergeGroup = name });
         var unmerge = WindowHelper.Button("Clear merge");
-        unmerge.Click += (_, _) => EditSpaces(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, ""));
+        unmerge.Click += (_, _) => EditZones(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.MergeGroup, ""),
+            settings => settings with { MergeGroup = null });
         _selectionPanel.Children.Add(Row(merge, unmerge));
     }
 
@@ -1281,12 +1326,25 @@ internal sealed class PreviewWindow
         box.LostKeyboardFocus += (_, _) => Commit();
     }
 
-    private void EditSpaces(List<ExtractedSpace> spaces, Action<ExtractedSpace> edit)
+    private void EditZones(List<ExtractedSpace> zones, Action<ExtractedSpace> writeParameters, Func<ZoneSettings, ZoneSettings> editLocal)
     {
-        using (var t = new DB.Transaction(_doc, "Early Stage Daylight: edit Spaces"))
+        if (_source.IsArk)
         {
+            try
+            {
+                _source.SaveRoomSettings(zones, editLocal);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(_window, $"Room settings could not be saved: {ex.Message}", "Dagslys");
+                return;
+            }
+        }
+        else
+        {
+            using var t = new DB.Transaction(_doc, "Early Stage Daylight: edit Spaces");
             t.Start();
-            spaces.ForEach(edit);
+            zones.ForEach(writeParameters);
             t.Commit();
         }
 
@@ -1303,13 +1361,14 @@ internal sealed class PreviewWindow
     private void SaveOverrides(Func<OverrideSet, OverrideSet> change, string what, bool reextract = true)
     {
         OverrideSet overrides;
-        using (var t = new DB.Transaction(_doc, $"Early Stage Daylight: {what}"))
+        try
         {
-            t.Start();
-            var settings = ProjectSettings.Load(_doc);
-            overrides = change(settings.Overrides);
-            (settings with { Overrides = overrides }).Save(_doc);
-            t.Commit();
+            overrides = _source.UpdateOverrides(change, what);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(_window, $"Overrides could not be saved: {ex.Message}", "Dagslys");
+            return;
         }
 
         if (reextract)
@@ -1319,7 +1378,7 @@ internal sealed class PreviewWindow
         }
 
         // Same resolution as the extraction, without reading the model again: the view updates at once.
-        var glassOfSpace = _extraction.Spaces.ToDictionary(sp => sp.Space.UniqueId, sp => SpaceParameters.GetText(sp.Space, ParameterSchema.GlassOverride));
+        var glassOfSpace = _extraction.Spaces.ToDictionary(sp => sp.Space.UniqueId, sp => sp.Settings.Glass);
         var surfaces = _extraction.Job.Surfaces.Select((surface, i) =>
         {
             var source = _extraction.Sources[i];
@@ -1333,6 +1392,7 @@ internal sealed class PreviewWindow
         UpdateInfo();
         ShowSelection();
         Extracted?.Invoke(_extraction);
+        RefreshResults();
     }
 
     private static OverrideSet SetAll(Dictionary<string, double> map, IEnumerable<string> keys, double value, OverrideSet o)

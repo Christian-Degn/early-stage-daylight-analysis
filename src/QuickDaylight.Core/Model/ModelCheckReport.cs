@@ -67,6 +67,8 @@ public sealed class ModelCheckReport
 {
     public string LinkName { get; set; } = "";
 
+    public string ZoneName { get; set; } = "Space";
+
     public double NorthAngleDegrees { get; set; }
 
     public int SpaceCount { get; set; }
@@ -93,9 +95,9 @@ public sealed class ModelCheckReport
     public string ToText(int maxPerCode = 25)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Linked model (geometry): {LinkName}");
-        sb.AppendLine($"Spaces: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");
-        sb.AppendLine($"True north (from the linked model): {NorthText(NorthAngleDegrees)}");
+        sb.AppendLine($"{(ZoneName == "Room" ? "Open model" : "Linked model")} (geometry): {LinkName}");
+        sb.AppendLine($"{ZoneName}s: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");
+        sb.AppendLine($"True north: {NorthText(NorthAngleDegrees)}");
         sb.AppendLine($"Analysis model: {Triangles.Total:N0} triangles, extracted in {ExtractionSeconds:0.0} s");
         sb.AppendLine();
 
@@ -105,7 +107,7 @@ public sealed class ModelCheckReport
             sb.AppendLine($"{Symbol(list.Max(i => i.Severity))} {Title(group.Key)} ({list.Count})");
             foreach (var issue in list.Take(maxPerCode))
             {
-                sb.AppendLine("    " + issue.Message + (issue.ElementId is { } id ? $"  [id {id}{(issue.InHost ? "" : ", link")}]" : ""));
+                sb.AppendLine("    " + issue.Message + (issue.ElementId is { } id ? $"  [id {id}{(issue.InHost || ZoneName == "Room" ? "" : ", link")}]" : ""));
             }
 
             if (list.Count > maxPerCode)

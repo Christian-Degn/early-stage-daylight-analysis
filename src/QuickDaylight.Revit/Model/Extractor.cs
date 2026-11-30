@@ -15,15 +15,14 @@ using Zone = QuickDaylight.Core.Model.Zone;
 
 namespace QuickDaylight.Revit.Model;
 
-/// <summary>A host Space as an analysis zone (host coordinates, metres).</summary>
+/// <summary>A host Space or Room as an analysis zone (host coordinates, metres).</summary>
 internal sealed record ExtractedSpace(
-    Space Space,
+    SpatialElement Space,
     Polygon2? Floor,
     double FloorZ,
     double TopZ,
     IReadOnlyCollection<string> SeparationLineIds,
-    bool UserExcluded,
-    string? MergeGroup)
+    ZoneSettings Settings)
 {
     public int ExteriorGlazing { get; set; }
 
@@ -32,6 +31,10 @@ internal sealed record ExtractedSpace(
 
     /// <summary>Floor area of the outline used for the analysis (m²).</summary>
     public double FloorArea => Floor?.Area ?? 0;
+
+    public bool UserExcluded => Settings.Excluded;
+
+    public string? MergeGroup => Settings.MergeGroup;
 
     public bool Enclosed => Floor is not null && Space.Area > 0;
 
@@ -49,14 +52,12 @@ internal sealed record Extraction(JobDefinition Job, ModelCheckReport Report, Li
 internal sealed record GlazingProbe(long ElementId, string Label, string Category, Vector3 Centre, Vector3 Normal, double GlassArea);
 
 /// <summary>
-/// Builds the Revit-free analysis model (brief sections 4–5). The zones are the host's MEP Spaces with their own
-/// boundaries, so Spaces are analysed whether or not they came from a room in the linked model. The building
-/// geometry (walls, slabs, roofs, windows) comes from the linked model. Read-only.
+/// Builds the Revit-free analysis model from the chosen zone and geometry sources. Read-only.
 /// </summary>
 internal sealed class Extractor
 {
     private readonly Document _host;
-    private readonly LinkedModel _link;
+    private readonly AnalysisSource _source;
     private readonly SimplifierRules _rules;
     private readonly ModelCheckReport _report = new();
     private readonly List<Surface> _surfaces = [];
@@ -68,48 +69,52 @@ internal sealed class Extractor
     private readonly List<GlazingProbe> _probes = [];
     private readonly Dictionary<long, bool> _isGlassMaterial = [];
 
-    private Extractor(Document host, LinkedModel link, SimplifierRules rules)
+    private Extractor(AnalysisSource source, SimplifierRules rules)
     {
-        _host = host;
-        _link = link;
+        _host = source.Host;
+        _source = source;
         _rules = rules;
-        _overrides = ProjectSettings.Load(host).Overrides;
+        _overrides = source.LoadOverrides();
     }
 
     public static Extraction Run(Document host, LinkedModel link, SimplifierRules? rules = null) =>
-        new Extractor(host, link, rules ?? SimplifierRules.Default).Extract();
+        Run(new AnalysisSource(host, link), rules);
+
+    public static Extraction Run(AnalysisSource source, SimplifierRules? rules = null) =>
+        new Extractor(source, rules ?? SimplifierRules.Default).Extract();
 
     private Extraction Extract()
     {
         var clock = Stopwatch.StartNew();
-        _report.LinkName = _link.Name;
-        _report.NorthAngleDegrees = _overrides.NorthAngleDegrees ?? _link.NorthAngleDegrees();
+        _report.LinkName = _source.Name;
+        _report.ZoneName = _source.ZoneName;
+        _report.NorthAngleDegrees = _overrides.NorthAngleDegrees ?? _source.NorthAngle;
         var hostNorth = NorthAngle(_host);
-        if (Math.Abs(Normalize(hostNorth - _report.NorthAngleDegrees)) > 0.5)
+        if (!_source.IsArk && Math.Abs(Normalize(hostNorth - _report.NorthAngleDegrees)) > 0.5)
         {
             _report.Add(IssueSeverity.Info, IssueCode.Other,
                 $"True north is taken from the linked model ({_report.NorthAngleDegrees:0.0}°). This project's own true north is {hostNorth:0.0}°.");
         }
 
-        if (!_link.IsRoomBounding(_host))
+        if (_source.Link is { } link && !link.IsRoomBounding(_host))
         {
-            _report.Add(IssueSeverity.Warning, IssueCode.LinkNotRoomBounding, $"\"{_link.Name}\": Spaces are not bounded by the linked walls. Turn on Room Bounding in the link type.");
+            _report.Add(IssueSeverity.Warning, IssueCode.LinkNotRoomBounding, $"\"{link.Name}\": Spaces are not bounded by the linked walls. Turn on Room Bounding in the link type.");
         }
 
-        // Zones: the host's Spaces.
+        // Read the zones of the selected source.
         var spaces = ReadSpaces();
         _report.SpaceCount = spaces.Count;
         foreach (var s in spaces.Where(s => s.Space.Location is null))
         {
-            _report.Add(IssueSeverity.Info, IssueCode.SpaceNotPlaced, s.Label, s.Space.Id.Value, inHost: true);
+            _report.Add(IssueSeverity.Info, _source.IsArk ? IssueCode.RoomNotPlaced : IssueCode.SpaceNotPlaced, s.Label, s.Space.Id.Value, inHost: true);
         }
 
         foreach (var s in spaces.Where(s => s.Space.Location is not null && !s.Enclosed))
         {
-            _report.Add(IssueSeverity.Warning, IssueCode.SpaceNotEnclosed, s.Label, s.Space.Id.Value, inHost: true);
+            _report.Add(IssueSeverity.Warning, _source.IsArk ? IssueCode.RoomNotEnclosed : IssueCode.SpaceNotEnclosed, s.Label, s.Space.Id.Value, inHost: true);
         }
 
-        // Geometry and glazing from the linked model.
+        // Read geometry and assign glazing to zones.
         ExtractGeometry();
         CheckGenericModels();
         AssignGlazing(spaces);
@@ -130,7 +135,7 @@ internal sealed class Extractor
 
         var job = new JobDefinition
         {
-            Name = $"{_host.Title} – {_link.Name}",
+            Name = _source.IsArk ? _host.Title : $"{_host.Title} – {_source.Name}",
             NorthAngleDegrees = _report.NorthAngleDegrees,
             Surfaces = _surfaces.Select(SurfaceDefinition.From).ToList(),
             Spaces = spaces.Where(s => s.Analysable).Select(ToSpaceDefinition).ToList(),
@@ -159,10 +164,24 @@ internal sealed class Extractor
         var levels = new FilteredElementCollector(_host).OfClass(typeof(Level)).Cast<Level>().Select(l => RevitConvert.M(l.ProjectElevation)).ToList();
         var options = new SpatialElementBoundaryOptions { SpatialElementBoundaryLocation = SpatialElementBoundaryLocation.Finish };
         var result = new List<ExtractedSpace>();
-        foreach (var space in new FilteredElementCollector(_host).OfCategory(BuiltInCategory.OST_MEPSpaces).WhereElementIsNotElementType().Cast<Space>())
+        var category = _source.IsArk ? BuiltInCategory.OST_Rooms : BuiltInCategory.OST_MEPSpaces;
+        var roomSettings = _source.LoadRoomSettings();
+        var elements = new FilteredElementCollector(_host).OfCategory(category).WhereElementIsNotElementType().OfType<SpatialElement>();
+        foreach (var space in elements)
         {
-            var floorZ = RevitConvert.M((space.Level?.ProjectElevation ?? 0) + space.BaseOffset);
-            var top = ZoneLocator.TopOf(floorZ, RevitConvert.M(space.UnboundedHeight), levels);
+            if (space is Room roomInModel && !IsRoomInScope(roomInModel))
+            {
+                continue;
+            }
+
+            var (offset, height) = space switch
+            {
+                Room room => (room.BaseOffset, room.UnboundedHeight),
+                Space mep => (mep.BaseOffset, mep.UnboundedHeight),
+                _ => (0d, 0d),
+            };
+            var floorZ = RevitConvert.M((space.Level?.ProjectElevation ?? 0) + offset);
+            var top = ZoneLocator.TopOf(floorZ, RevitConvert.M(height), levels);
             Polygon2? floor = null;
             var separations = new HashSet<string>(StringComparer.Ordinal);
             if (space.Location is not null && space.Area > 0)
@@ -195,19 +214,18 @@ internal sealed class Extractor
                 floor = polygons.MaxBy(p => p.Area);
             }
 
-            var group = SpaceParameters.GetText(space, ParameterSchema.MergeGroup);
-            result.Add(new ExtractedSpace(
-                space,
-                floor,
-                floorZ,
-                top,
-                separations,
-                SpaceParameters.GetYesNo(space, ParameterSchema.Exclude),
-                string.IsNullOrWhiteSpace(group) ? null : group));
+            var settings = _source.IsArk
+                ? roomSettings.GetValueOrDefault(space.UniqueId) ?? new ZoneSettings()
+                : ZoneSettings.FromSpace(space);
+            result.Add(new ExtractedSpace(space, floor, floorZ, top, separations, settings));
         }
 
         return result;
     }
+
+    private bool IsRoomInScope(Room room) =>
+        room.DesignOption is not { IsPrimary: false } &&
+        (_source.Phase is not { } phase || room.get_Parameter(BuiltInParameter.ROOM_PHASE_ID)?.AsElementId() == phase.Id);
 
     /// <summary>A space separation line in the host, or a room separation line in a linked model.</summary>
     private string? SeparationLineKey(BoundarySegment seg)
@@ -229,13 +247,13 @@ internal sealed class Extractor
     {
         var byId = spaces.Where(s => s.Enclosed).ToDictionary(s => s.Space.UniqueId);
         var locator = new ZoneLocator(byId.Values.Select(s => new Zone(s.Space.UniqueId, s.Floor!, s.FloorZ, s.TopZ)));
-        var inverse = _link.Transform.Inverse;
-        bool InLinkedRoom(Vector3 p) => _link.RoomAt(inverse.OfPoint(ToXyz(p))) is not null;
+        var inverse = _source.Transform.Inverse;
+        bool InGeometryRoom(Vector3 p) => _source.RoomAt(inverse.OfPoint(ToXyz(p))) is not null;
 
         var interior = 0;
         foreach (var probe in _probes)
         {
-            var (side, zone) = locator.Classify(probe.Centre, probe.Normal, InLinkedRoom);
+            var (side, zone) = locator.Classify(probe.Centre, probe.Normal, InGeometryRoom);
             switch (side)
             {
                 case GlazingSide.Exterior:
@@ -261,7 +279,7 @@ internal sealed class Extractor
     /// <summary>Glass LT per window: element → family type → the Space's DA_GlassOverride → default.</summary>
     private void ResolveGlass(List<ExtractedSpace> spaces)
     {
-        var glassOfSpace = spaces.ToDictionary(s => s.Space.UniqueId, s => SpaceParameters.GetText(s.Space, ParameterSchema.GlassOverride));
+        var glassOfSpace = spaces.ToDictionary(s => s.Space.UniqueId, s => s.Settings.Glass);
         foreach (var (elementId, indices) in _glassSurfaces)
         {
             var spaceGlass = _exteriorSpaceOf.TryGetValue(elementId, out var uid) ? glassOfSpace.GetValueOrDefault(uid) : null;
@@ -278,7 +296,7 @@ internal sealed class Extractor
         s.Label,
         s.Floor!.Vertices.Select(p => new[] { p.X, p.Y }).ToArray(),
         s.FloorZ,
-        SpaceParameters.GetUsage(s.Space),
+        s.Settings.Usage,
         s.MergeGroup);
 
     /// <summary>
@@ -307,7 +325,7 @@ internal sealed class Extractor
         var coarse = new Options { DetailLevel = ViewDetailLevel.Medium, ComputeReferences = false, IncludeNonVisibleObjects = false };
         var fine = new Options { DetailLevel = ViewDetailLevel.Fine, ComputeReferences = false, IncludeNonVisibleObjects = false };
 
-        var elements = new FilteredElementCollector(_link.Document)
+        var elements = new FilteredElementCollector(_source.Geometry)
             .WhereElementIsNotElementType()
             .WherePasses(new ElementMulticategoryFilter(categories));
 
@@ -349,7 +367,7 @@ internal sealed class Extractor
         }
     }
 
-    /// <summary>Skips elements in secondary design options and those not present in the final phase.</summary>
+    /// <summary>Skips elements in secondary design options and those not present in the analysis phase.</summary>
     private bool IsCurrent(Element e)
     {
         if (e.DesignOption is { IsPrimary: false })
@@ -357,12 +375,12 @@ internal sealed class Extractor
             return false;
         }
 
-        if (_link.Phase is null)
+        if (_source.Phase is not { } phase)
         {
             return true;
         }
 
-        return e.GetPhaseStatus(_link.Phase.Id) is not (ElementOnPhaseStatus.Past or ElementOnPhaseStatus.Demolished or ElementOnPhaseStatus.Future);
+        return e.GetPhaseStatus(phase.Id) is not (ElementOnPhaseStatus.Past or ElementOnPhaseStatus.Demolished or ElementOnPhaseStatus.Future);
     }
 
     private void AddFaces(Element e, string key, Options options)
@@ -392,7 +410,7 @@ internal sealed class Extractor
         }
 
         // Transform the corners and take the axis-aligned box in host coordinates.
-        var corners = Corners(bb).Select(c => RevitConvert.V(_link.Transform.OfPoint(c))).ToList();
+        var corners = Corners(bb).Select(c => RevitConvert.V(_source.Transform.OfPoint(c))).ToList();
         var min = corners.Aggregate(Vector3.Min);
         var max = corners.Aggregate(Vector3.Max);
         if (_rules.IsTooSmall(min, max))
@@ -417,12 +435,12 @@ internal sealed class Extractor
         foreach (var face in Faces(geometry))
         {
             var mesh = face.Triangulate();
-            var verts = Enumerable.Range(0, mesh.Vertices.Count).Select(i => RevitConvert.V(_link.Transform.OfPoint(mesh.Vertices[i]))).ToList();
+            var verts = Enumerable.Range(0, mesh.Vertices.Count).Select(i => RevitConvert.V(_source.Transform.OfPoint(mesh.Vertices[i]))).ToList();
             points.AddRange(verts);
             if (face is PlanarFace pf && IsGlass(face.MaterialElementId))
             {
                 glassMaterial ??= MaterialName(face.MaterialElementId);
-                glass.Add(new GlassFace(verts, RevitConvert.M(RevitConvert.M(face.Area)), RevitConvert.V(_link.Transform.OfVector(pf.FaceNormal))));
+                glass.Add(new GlassFace(verts, RevitConvert.M(RevitConvert.M(face.Area)), RevitConvert.V(_source.Transform.OfVector(pf.FaceNormal))));
             }
         }
 
@@ -431,8 +449,8 @@ internal sealed class Extractor
             return;
         }
 
-        var origin = fi.Location is LocationPoint lp ? RevitConvert.V(_link.Transform.OfPoint(lp.Point)) : points[0];
-        var facing = fi.FacingOrientation is { } f && !f.IsZeroLength() ? RevitConvert.V(_link.Transform.OfVector(f)) : Vector3.UnitY;
+        var origin = fi.Location is LocationPoint lp ? RevitConvert.V(_source.Transform.OfPoint(lp.Point)) : points[0];
+        var facing = fi.FacingOrientation is { } f && !f.IsZeroLength() ? RevitConvert.V(_source.Transform.OfVector(f)) : Vector3.UnitY;
         var fallback = PlaneFrame.FromNormal(origin, facing);
         var name = $"{Short(key)}_{fi.Id.Value}";
         var family = FamilyName(fi);
@@ -500,7 +518,7 @@ internal sealed class Extractor
 
     private void CheckGenericModels()
     {
-        foreach (var fi in new FilteredElementCollector(_link.Document).OfCategory(BuiltInCategory.OST_GenericModel).WhereElementIsNotElementType().OfType<FamilyInstance>())
+        foreach (var fi in new FilteredElementCollector(_source.Geometry).OfCategory(BuiltInCategory.OST_GenericModel).WhereElementIsNotElementType().OfType<FamilyInstance>())
         {
             var name = $"{fi.Symbol?.FamilyName} {fi.Name}";
             if (SimplifierRules.LooksLikeWindow(name))
@@ -532,7 +550,7 @@ internal sealed class Extractor
 
         if (!_materialNames.TryGetValue(id.Value, out var name))
         {
-            name = _link.Document.GetElement(id) is Material m ? m.Name : "";
+            name = _source.Geometry.GetElement(id) is Material m ? m.Name : "";
             _materialNames[id.Value] = name;
         }
 
@@ -548,7 +566,7 @@ internal sealed class Extractor
 
         if (!_isGlassMaterial.TryGetValue(materialId.Value, out var glass))
         {
-            glass = _link.Document.GetElement(materialId) is Material m && SimplifierRules.IsGlass(m.MaterialClass, m.Name, m.Transparency);
+            glass = _source.Geometry.GetElement(materialId) is Material m && SimplifierRules.IsGlass(m.MaterialClass, m.Name, m.Transparency);
             _isGlassMaterial[materialId.Value] = glass;
         }
 
@@ -598,7 +616,7 @@ internal sealed class Extractor
                 var tess = curve.Tessellate();
                 for (var i = 0; i < tess.Count - 1; i++)
                 {
-                    var p = RevitConvert.V(_link.Transform.OfPoint(tess[i]));
+                    var p = RevitConvert.V(_source.Transform.OfPoint(tess[i]));
                     if (pts.Count == 0 || Vector3.DistanceSquared(pts[^1], p) > 1e-8f)
                     {
                         pts.Add(p);
@@ -613,7 +631,7 @@ internal sealed class Extractor
 
             if (PolygonCheck.IsValid(pts))
             {
-                yield return (pts, RevitConvert.V(_link.Transform.OfVector(pf.FaceNormal)));
+                yield return (pts, RevitConvert.V(_source.Transform.OfVector(pf.FaceNormal)));
                 yield break;
             }
 
@@ -624,9 +642,9 @@ internal sealed class Extractor
         for (var i = 0; i < mesh.NumTriangles; i++)
         {
             var t = mesh.get_Triangle(i);
-            var a = RevitConvert.V(_link.Transform.OfPoint(t.get_Vertex(0)));
-            var b = RevitConvert.V(_link.Transform.OfPoint(t.get_Vertex(1)));
-            var c = RevitConvert.V(_link.Transform.OfPoint(t.get_Vertex(2)));
+            var a = RevitConvert.V(_source.Transform.OfPoint(t.get_Vertex(0)));
+            var b = RevitConvert.V(_source.Transform.OfPoint(t.get_Vertex(1)));
+            var c = RevitConvert.V(_source.Transform.OfPoint(t.get_Vertex(2)));
             var normal = Vector3.Cross(b - a, c - a);
             if (normal.LengthSquared() > 1e-12f)
             {

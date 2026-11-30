@@ -1,6 +1,6 @@
 # Plan: one window, design mode in the ARK model
 
-Status: **agreed direction, not implemented yet** (2026-11-26). Details may change before implementation.
+Status (2026-11-30): steps 1–2 tested, step 3 implemented and awaiting a Revit test.
 
 ## Goals
 
@@ -59,4 +59,5 @@ Status: **agreed direction, not implemented yet** (2026-11-26). Details may chan
 1. Local result store + level-based runs (works for VENT today).
 2. The window: 3D/2D viewport, tabs, templates; fold today's buttons into it.
 3. ARK mode (Rooms, this model as geometry, nothing written).
-4. Calibrate the Documentation template on the reference projects.
+4. Implement the Phase 5 Accelerad/OptiX backend (prioritised on 2026-11-30).
+5. Calibrate the Documentation template on the reference projects.

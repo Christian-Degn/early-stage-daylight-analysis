@@ -265,7 +265,7 @@ internal sealed partial class DaylightWindow
         _progress.Visibility = Visibility.Visible;
         _cancel.Visibility = Visibility.Visible;
         RefreshPanel();
-        Status($"Starting: {job.Spaces.Count} Spaces, {template}…");
+        Status($"Starting: {job.Spaces.Count} {_source.ZoneNames}, {template}…");
         var started = DateTime.Now;
         try
         {
@@ -299,12 +299,13 @@ internal sealed partial class DaylightWindow
             var changes = _store.Save(stored, LocalStore.ModelInfo(_doc));
             WriteRunReport(folder, stored, changes);
             LoadStore();
+            _preview.RefreshResults();
             RefreshPlan(fit: false);
 
             var counts = run.Spaces.GroupBy(s => s.Category).ToDictionary(g => g.Key, g => g.Count());
             var up = changes.Count(c => c.Delta > RoomChange.NoiseTolerance);
             var down = changes.Count(c => c.Delta < -RoomChange.NoiseTolerance);
-            Status($"Finished in {(DateTime.Now - started).TotalSeconds:0} s: {run.Spaces.Count} Spaces – {counts.GetValueOrDefault(DaylightCategory.Passed)} Passed, " +
+            Status($"Finished in {(DateTime.Now - started).TotalSeconds:0} s: {run.Spaces.Count} {_source.ZoneNames} – {counts.GetValueOrDefault(DaylightCategory.Passed)} Passed, " +
                    $"{counts.GetValueOrDefault(DaylightCategory.Uncertain)} Uncertain, {counts.GetValueOrDefault(DaylightCategory.Underperforming)} Underperforming. " +
                    $"Since the previous run: {up} better, {down} worse, {changes.Count(c => c.WithinNoise)} unchanged (±{RoomChange.NoiseTolerance}), {changes.Count(c => c.PreviousSda is null)} new.");
         }
@@ -336,19 +337,22 @@ internal sealed partial class DaylightWindow
         var byId = changes.ToDictionary(c => c.Id);
         var sb = new StringBuilder();
         var counts = run.Rooms.GroupBy(r => r.Category).ToDictionary(g => g.Key, g => g.Count());
-        sb.AppendLine($"{run.Rooms.Count} Spaces analysed: {counts.GetValueOrDefault("Passed")} Passed, {counts.GetValueOrDefault("Uncertain")} Uncertain, {counts.GetValueOrDefault("Underperforming")} Underperforming.");
+        sb.AppendLine($"{run.Rooms.Count} {_source.ZoneNames} analysed: {counts.GetValueOrDefault("Passed")} Passed, {counts.GetValueOrDefault("Uncertain")} Uncertain, {counts.GetValueOrDefault("Underperforming")} Underperforming.");
         sb.AppendLine();
         sb.AppendLine($"Template: {run.Template} ({run.RadianceParameters}, grid {run.GridSpacing} m)   Engine: {run.Engine}   Weather: {run.WeatherFile}");
         sb.AppendLine($"Level: {(run.Level.Length > 0 ? run.Level : "–")}   Run name: {run.Name ?? "–"}   (Dagslys window; nothing written to the model)");
         sb.AppendLine($"Run folder: {folder}");
         sb.AppendLine();
-        sb.AppendLine($"  {"Space",-36} {"sDA",5}  {"Category",-16} {"Usage",-11} Change since its previous run");
+        sb.AppendLine($"  {_source.ZoneName,-36} {"sDA",5}  {"Category",-16} {"Usage",-11} Change since its previous run");
         foreach (var r in run.Rooms.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {
             var change = byId.TryGetValue(r.Id, out var c) ? c.Text : "";
             var group = r.Group is null ? "" : $"   zone {r.Group} (own {r.OwnSdaPercent}%)";
             sb.AppendLine($"  {r.Name,-36} {r.SdaPercent,4}%  {r.Category,-16} {r.Usage,-11} {change}{group}");
         }
+
+        sb.AppendLine();
+        sb.AppendLine(QuickDaylight.Core.Disclaimer.Text);
 
         try
         {

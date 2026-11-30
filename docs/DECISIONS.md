@@ -2,6 +2,13 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-11-30: Prepared for development with OpenAI Codex
+
+- **`AGENTS.md` is the single source** for working rules, build/deploy, architecture, status and next tasks (Codex reads `AGENTS.md`; `CLAUDE.md` now only imports it), so both agents follow the same rules.
+- It says what works where: on the user's PC (Codex CLI/IDE) the full loop incl. deploy and reading run reports, journal and store; in a cloud sandbox (Linux) only build, unit tests and push.
+- The offline UI render used during step 2 is now `tools/UiPreview` (outside the solution and CI; Windows only), so any agent can check the look of `PlanView`/`Theme` before a Revit test round.
+- The repo holds company-internal files (the EPW weather file, the logo); `AGENTS.md` repeats that they must not leave the repo. Whether cloud agents may clone the repo is the user's decision.
+
 ## 2026-11-26: Outdated results are hidden
 
 - **User:** showing an old heatmap after the model has changed is risky. This replaces the plan's "results from an earlier run are still shown, marked".

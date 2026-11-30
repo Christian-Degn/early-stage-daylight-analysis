@@ -8,6 +8,7 @@ Revit 2025+ add-in (code name QuickDaylight) for fast, early-stage daylight anal
 - Decisions: [docs/DECISIONS.md](docs/DECISIONS.md)
 - Validation: [docs/VALIDATION.md](docs/VALIDATION.md)
 - Plan for the one-window UI and ARK design mode: [docs/PLAN-UI.md](docs/PLAN-UI.md)
+- Instructions for coding agents (Codex, Claude Code): [AGENTS.md](AGENTS.md)
 
 ## Build
 
@@ -58,7 +59,7 @@ Progress and the result are printed as JSON lines. Each run writes a folder unde
 | `src/QuickDaylight.Core` | Geometry, simplifier, materials, EPW, hours, sDA, categories (no Revit references) |
 | `src/QuickDaylight.Radiance` | Scene writer, Radiance wrappers, `IRayEngine`, CPU and Accelerad backends |
 | `src/QuickDaylight.Worker` | Out-of-process runner |
-| `src/QuickDaylight.Revit` | Revit 2025/2026 add-in: ribbon, extraction, Spaces, results |
-| `src/QuickDaylight.Preview` | WebView2 + three.js preview (phase 4) |
+| `src/QuickDaylight.Revit` | Revit 2025/2026 add-in: the Dagslys window (3D preview, plan, runs, results, documentation), extraction, Spaces, writing results |
 | `tests/` | Unit tests and validation definitions |
+| `tools/` | `fetch-binaries.ps1` (Radiance), `UiPreview` (render the window look to PNG without Revit) |
 | `resources/` | Shared parameter file, tag family, default JSON |

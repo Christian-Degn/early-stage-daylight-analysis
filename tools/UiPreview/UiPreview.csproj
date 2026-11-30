@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Renders the Dagslys plan view and window styling to PNG without Revit, from a Diagnostics job.json and a
+    result-store latest.json. Not part of the solution (Windows-only WPF tool). See README.md.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>QuickDaylight.UiPreview</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\QuickDaylight.Core\QuickDaylight.Core.csproj" />
+    <!-- The real add-in sources, so the render shows exactly what Revit will show. -->
+    <Compile Include="..\..\src\QuickDaylight.Revit\Ui\Theme.cs" Link="Theme.cs" />
+    <Compile Include="..\..\src\QuickDaylight.Revit\Ui\PlanView.cs" Link="PlanView.cs" />
+    <EmbeddedResource Include="..\..\resources\INGENIOERNE-logo-negativ.svg" LogicalName="QuickDaylight.Logo.svg" />
+  </ItemGroup>
+
+</Project>

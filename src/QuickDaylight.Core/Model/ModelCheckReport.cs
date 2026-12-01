@@ -62,10 +62,14 @@ public sealed class TriangleStats
         ByFamily.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(count);
 }
 
+public sealed record ContextLinkReport(string LinkId, string Name, int SurfaceCount);
+
 /// <summary>Result of Model check, also written to <c>modelcheck.json</c> by Diagnostics export.</summary>
 public sealed class ModelCheckReport
 {
     public string LinkName { get; set; } = "";
+
+    public List<ContextLinkReport> ContextLinks { get; } = [];
 
     public string ZoneName { get; set; } = "Space";
 
@@ -96,6 +100,11 @@ public sealed class ModelCheckReport
     {
         var sb = new StringBuilder();
         sb.AppendLine($"{(ZoneName == "Room" ? "Open model" : "Linked model")} (geometry): {LinkName}");
+        foreach (var link in ContextLinks)
+        {
+            sb.AppendLine($"Shading context: {link.Name} ({link.SurfaceCount:N0} surfaces)");
+        }
+
         sb.AppendLine($"{ZoneName}s: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");
         sb.AppendLine($"True north: {NorthText(NorthAngleDegrees)}");
         sb.AppendLine($"Analysis model: {Triangles.Total:N0} triangles, extracted in {ExtractionSeconds:0.0} s");

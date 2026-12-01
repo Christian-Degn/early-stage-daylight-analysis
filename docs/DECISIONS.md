@@ -2,6 +2,17 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-01: Explicit Revit shading links and diagnostics confirmation
+
+- The Real Bright II reference model needs a separate linked shading model in addition to its primary geometry.
+  Model → Shading context lists other loaded host links and loaded attached links inside the primary model.
+  The selection is opt-in and saved per model locally. Selected links contribute opaque surrounding surfaces
+  in host coordinates, never Rooms, Spaces, or counted glazing. The preview, worker scene and building
+  fingerprint all include those same surfaces.
+- Surrounding buildings use reflectance 0.20 and terrain and vegetation use 0.10 before overrides. Link
+  availability and extracted surface counts are recorded in Model check and the diagnostic export.
+- Diagnostics export shows the saved location and offers to open the folder. Export failures show a message.
+
 ## 2026-11-30: Accelerad/OptiX runtime and engine selection
 
 - Use the upstream Windows Accelerad 0.7 beta `accelerad_rcontrib` with its own PTX libraries. Use Radiance

@@ -145,6 +145,9 @@ shoebox smoke test. The Dagslys Documentation comparison verified Force CPU and 
 the same building and room fingerprints. Auto fallback also passed an offline injected-failure check.
 The separate Accelerad runtime is installed locally. See docs/VALIDATION.md for the synthetic comparison.
 
+Shading links are selectable in the Model tab and affect the preview, current-result checks, and worker scene.
+Diagnostics export visibly confirms the saved folder. Revit verification on the calibration model is pending.
+
 ## Next tasks (in order)
 
 1. **Calibrate the Documentation template** against Grasshopper/Honeybee and LightStanza results on the

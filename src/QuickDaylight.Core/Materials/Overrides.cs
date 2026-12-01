@@ -24,7 +24,10 @@ public sealed record SurfaceSource(
     string FamilyType,
     string RevitMaterial,
     string SurfaceType,
-    bool IsGlass);
+    bool IsGlass)
+{
+    public string? ContextLinkId { get; init; }
+}
 
 /// <summary>
 /// User overrides stored in the project: reflectance per surface type / Revit material / family type / element,

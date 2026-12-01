@@ -32,6 +32,14 @@ internal sealed class AnalysisSource(Document host, LinkedModel? link)
     public Room? RoomAt(XYZ point) =>
         Phase is { } phase ? Geometry.GetRoomAtPoint(point, phase) : Geometry.GetRoomAtPoint(point);
 
+    public IReadOnlyList<ContextLink> LoadedContextLinks() => ContextLink.Loaded(host, link)
+        .OrderBy(context => context.Name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(context => context.Id, StringComparer.Ordinal).ToList();
+
+    public ContextSelection LoadContextSelection() => LocalStore.For(host).LoadSettings<ContextSelection>("context");
+
+    public void SaveContextSelection(ContextSelection selection) => LocalStore.For(host).SaveSettings("context", selection);
+
     public OverrideSet LoadOverrides() =>
         _local?.LoadSettings<OverrideSet>("overrides") ?? ProjectSettings.Load(host).Overrides;
 

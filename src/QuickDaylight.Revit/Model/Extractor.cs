@@ -54,7 +54,7 @@ internal sealed record GlazingProbe(long ElementId, string Label, string Categor
 /// <summary>
 /// Builds the Revit-free analysis model from the chosen zone and geometry sources. Read-only.
 /// </summary>
-internal sealed class Extractor
+internal sealed partial class Extractor
 {
     private readonly Document _host;
     private readonly AnalysisSource _source;
@@ -80,10 +80,10 @@ internal sealed class Extractor
     public static Extraction Run(Document host, LinkedModel link, SimplifierRules? rules = null) =>
         Run(new AnalysisSource(host, link), rules);
 
-    public static Extraction Run(AnalysisSource source, SimplifierRules? rules = null) =>
-        new Extractor(source, rules ?? SimplifierRules.Default).Extract();
+    public static Extraction Run(AnalysisSource source, SimplifierRules? rules = null, ContextSelection? contextSelection = null) =>
+        new Extractor(source, rules ?? SimplifierRules.Default).Extract(contextSelection ?? source.LoadContextSelection());
 
-    private Extraction Extract()
+    private Extraction Extract(ContextSelection contextSelection)
     {
         var clock = Stopwatch.StartNew();
         _report.LinkName = _source.Name;
@@ -119,6 +119,7 @@ internal sealed class Extractor
         CheckGenericModels();
         AssignGlazing(spaces);
         ResolveGlass(spaces);
+        ExtractContextGeometry(contextSelection);
 
         foreach (var s in spaces.Where(s => s.Enclosed && s.ExteriorGlazing == 0 && !s.UserExcluded))
         {
@@ -368,14 +369,16 @@ internal sealed class Extractor
     }
 
     /// <summary>Skips elements in secondary design options and those not present in the analysis phase.</summary>
-    private bool IsCurrent(Element e)
+    private bool IsCurrent(Element e) => IsCurrent(e, _source.Phase);
+
+    private static bool IsCurrent(Element e, Phase? phase)
     {
         if (e.DesignOption is { IsPrimary: false })
         {
             return false;
         }
 
-        if (_source.Phase is not { } phase)
+        if (phase is null)
         {
             return true;
         }
@@ -533,7 +536,11 @@ internal sealed class Extractor
     /// <summary>Adds an opaque surface; its surface type (BR18 id) is replaced by the resolved reflectance.</summary>
     private void AddOpaque(Surface surface, Element e, string category, string familyType, string revitMaterial)
     {
-        var source = new SurfaceSource(e.UniqueId, e.Id.Value, category, familyType, revitMaterial, surface.MaterialId, false);
+        AddOpaque(surface, new SurfaceSource(e.UniqueId, e.Id.Value, category, familyType, revitMaterial, surface.MaterialId, false));
+    }
+
+    private void AddOpaque(Surface surface, SurfaceSource source)
+    {
         var (reflectance, _) = _overrides.Reflectance(source);
         _surfaces.Add(surface with { MaterialId = MaterialIds.Opaque(reflectance) });
         _sources.Add(source);
@@ -604,7 +611,9 @@ internal sealed class Extractor
     }
 
     /// <summary>A planar face with one loop becomes one polygon; anything else is triangulated.</summary>
-    private IEnumerable<(List<Vector3> Points, Vector3 Normal)> Polygons(Face face)
+    private IEnumerable<(List<Vector3> Points, Vector3 Normal)> Polygons(Face face) => Polygons(face, _source.Transform);
+
+    private IEnumerable<(List<Vector3> Points, Vector3 Normal)> Polygons(Face face, Transform transform)
     {
         // Edge.Tessellate follows each edge's own direction, which is not always the loop direction; reading the
         // edges that way collapsed or misshaped ~20 % of the Vejlsøvej wall faces. CurveLoops are oriented head-to-tail.
@@ -616,7 +625,7 @@ internal sealed class Extractor
                 var tess = curve.Tessellate();
                 for (var i = 0; i < tess.Count - 1; i++)
                 {
-                    var p = RevitConvert.V(_source.Transform.OfPoint(tess[i]));
+                    var p = RevitConvert.V(transform.OfPoint(tess[i]));
                     if (pts.Count == 0 || Vector3.DistanceSquared(pts[^1], p) > 1e-8f)
                     {
                         pts.Add(p);
@@ -631,7 +640,7 @@ internal sealed class Extractor
 
             if (PolygonCheck.IsValid(pts))
             {
-                yield return (pts, RevitConvert.V(_source.Transform.OfVector(pf.FaceNormal)));
+                yield return (pts, RevitConvert.V(transform.OfVector(pf.FaceNormal)));
                 yield break;
             }
 
@@ -642,9 +651,9 @@ internal sealed class Extractor
         for (var i = 0; i < mesh.NumTriangles; i++)
         {
             var t = mesh.get_Triangle(i);
-            var a = RevitConvert.V(_source.Transform.OfPoint(t.get_Vertex(0)));
-            var b = RevitConvert.V(_source.Transform.OfPoint(t.get_Vertex(1)));
-            var c = RevitConvert.V(_source.Transform.OfPoint(t.get_Vertex(2)));
+            var a = RevitConvert.V(transform.OfPoint(t.get_Vertex(0)));
+            var b = RevitConvert.V(transform.OfPoint(t.get_Vertex(1)));
+            var c = RevitConvert.V(transform.OfPoint(t.get_Vertex(2)));
             var normal = Vector3.Cross(b - a, c - a);
             if (normal.LengthSquared() > 1e-12f)
             {

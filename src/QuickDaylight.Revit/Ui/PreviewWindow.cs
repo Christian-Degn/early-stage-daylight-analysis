@@ -1031,8 +1031,13 @@ internal sealed class PreviewWindow
             }
             else if (_selectedElements.Count is > 0 and <= 500)
             {
-                var ids = _extraction.Sources.Where(s => _selectedElements.Contains(s.ElementUid))
+                var ids = _extraction.Sources.Where(s => s.ContextLinkId is null && _selectedElements.Contains(s.ElementUid))
                     .Select(s => new DB.ElementId(s.ElementId)).Distinct().ToList();
+                if (ids.Count == 0)
+                {
+                    return;
+                }
+
                 if (_source.Link is { } link)
                 {
                     var references = ids.Select(id => link.Document.GetElement(id))

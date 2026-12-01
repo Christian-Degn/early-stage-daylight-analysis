@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -557,8 +558,7 @@ internal sealed partial class DaylightWindow
         diagnostics.ToolTip = "Writes the analysis model as JSON (for support).";
         diagnostics.Click += (_, _) =>
         {
-            var folder = ExtractionCommand.WriteDiagnostics(_doc, _extraction);
-            Status($"Diagnostics written to {folder}");
+            ExportDiagnostics();
         };
         var tools = Theme.Row(diagnostics);
         if (!_source.IsArk)
@@ -574,6 +574,7 @@ internal sealed partial class DaylightWindow
         }
 
         p.Children.Add(tools);
+        AddContextControls(p);
 
         var outer = new StackPanel();
         outer.Children.Add(p);
@@ -587,12 +588,105 @@ internal sealed partial class DaylightWindow
         return outer;
     }
 
-    private void Reextract()
+    private void AddContextControls(StackPanel panel)
+    {
+        var links = _source.LoadedContextLinks();
+        var selected = _source.LoadContextSelection();
+        if (links.Count == 0 && selected.LinkIds.Count == 0)
+        {
+            return;
+        }
+
+        panel.Children.Add(Theme.Section("Shading context"));
+        panel.Children.Add(Theme.Muted("Include only links used as surrounding shading geometry."));
+        foreach (var link in links)
+        {
+            var context = _extraction.Report.ContextLinks.FirstOrDefault(item => item.LinkId == link.Id);
+            var check = new System.Windows.Controls.CheckBox
+            {
+                Content = context is null ? link.Name : $"{link.Name} ({context.SurfaceCount:N0} surfaces)",
+                IsChecked = selected.LinkIds.Contains(link.Id),
+                IsEnabled = _worker is null,
+                Margin = new Thickness(0, 3, 0, 3),
+            };
+            check.Click += (_, _) =>
+            {
+                var updated = _source.LoadContextSelection();
+                if (check.IsChecked == true)
+                {
+                    updated.LinkIds.Add(link.Id);
+                }
+                else
+                {
+                    updated.LinkIds.Remove(link.Id);
+                }
+
+                try
+                {
+                    Reextract(updated);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Autodesk.Revit.Exceptions.ApplicationException)
+                {
+                    check.IsChecked = check.IsChecked != true;
+                    MessageBox.Show(_window, $"Shading context could not be updated.\n\n{ex.Message}", "Dagslys",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                Status(check.IsChecked == true ? $"Shading context included: {link.Name}" : $"Shading context removed: {link.Name}");
+            };
+            panel.Children.Add(check);
+        }
+
+        var loadedIds = links.Select(link => link.Id).ToHashSet();
+        if (selected.LinkIds.Any(id => !loadedIds.Contains(id)))
+        {
+            panel.Children.Add(Theme.Muted("A previously selected shading link is unloaded or missing. Check Manage Links before running."));
+        }
+    }
+
+    private void ExportDiagnostics()
+    {
+        string folder;
+        try
+        {
+            folder = ExtractionCommand.WriteDiagnostics(_doc, _extraction);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(_window, $"Diagnostics could not be saved.\n\n{ex.Message}", "Dagslys",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        Status($"Diagnostics written to {folder}");
+        if (MessageBox.Show(_window, $"Diagnostics saved to:\n{folder}\n\nOpen the folder?", "Dagslys",
+            MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                MessageBox.Show(_window, $"Diagnostics are saved at:\n{folder}\n\nThe folder could not be opened: {ex.Message}",
+                    "Dagslys", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    private void Reextract(ContextSelection? contextSelection = null)
     {
         _window.Cursor = Cursors.Wait;
         try
         {
-            _extraction = Extractor.Run(_source);
+            var extraction = Extractor.Run(_source, contextSelection: contextSelection);
+            if (contextSelection is not null)
+            {
+                _source.SaveContextSelection(contextSelection);
+            }
+
+            _extraction = extraction;
         }
         finally
         {

@@ -63,6 +63,10 @@ The first is Revit 2025, the second Revit 2026. Start Revit and open the **Dagsl
 
 To remove it, delete `QuickDaylight.addin` and the `QuickDaylight` folder from that Addins folder.
 
+In the **Model** tab, use **Shading context** to include the loaded Revit links that cast shade on the
+building. The preview and diagnostics show how many shading surfaces were read from each selected link.
+**Diagnostics export** confirms the save location and offers to open it.
+
 ## Run the shoebox
 
 ```powershell

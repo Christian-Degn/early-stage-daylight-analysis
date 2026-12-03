@@ -575,7 +575,15 @@ internal sealed partial class DaylightWindow
 
         p.Children.Add(tools);
         AddContextControls(p);
-        p.Children.Add(Theme.Row(_preview.EditGlassTypesButton()));
+        var shading = Theme.Secondary("Generic model shading…");
+        shading.Click += (_, _) => EditGenericShading();
+        shading.IsEnabled = _worker is null;
+        p.Children.Add(Theme.Row(_preview.EditGlassTypesButton(), shading));
+        if (r.GenericShadingSurfaces.Count > 0)
+        {
+            var count = r.GenericShadingSurfaces.Values.Sum();
+            p.Children.Add(Theme.Muted($"Generic model shading: {count:N0} surfaces from {r.GenericShadingSurfaces.Count} type(s)."));
+        }
 
         var outer = new StackPanel();
         outer.Children.Add(p);
@@ -587,6 +595,35 @@ internal sealed partial class DaylightWindow
 
         outer.Children.Add(_preview.PanelContent);
         return outer;
+    }
+
+    private void EditGenericShading()
+    {
+        var types = Extractor.GenericModelTypes(_source);
+        if (types.Count == 0)
+        {
+            MessageBox.Show(_window, "No Generic Model types were found in the primary building model.", "Dagslys");
+            return;
+        }
+
+        var previous = _source.LoadContextSelection();
+        if (GenericShadingWindow.Edit(_window, types, previous) is not { } updated ||
+            previous.GenericShading.Count == updated.GenericShading.Count &&
+            previous.GenericShading.All(pair => updated.GenericShading.TryGetValue(pair.Key, out var value) && value == pair.Value))
+        {
+            return;
+        }
+
+        try
+        {
+            Reextract(updated);
+            Status("Generic model shading updated.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Autodesk.Revit.Exceptions.ApplicationException)
+        {
+            MessageBox.Show(_window, $"Generic model shading could not be updated: {ex.Message}", "Dagslys",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void AddContextControls(StackPanel panel)

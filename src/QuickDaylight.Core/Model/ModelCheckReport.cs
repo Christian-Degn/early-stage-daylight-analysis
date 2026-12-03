@@ -71,6 +71,8 @@ public sealed class ModelCheckReport
 
     public List<ContextLinkReport> ContextLinks { get; } = [];
 
+    public Dictionary<string, int> GenericShadingSurfaces { get; } = new(StringComparer.Ordinal);
+
     public string ZoneName { get; set; } = "Space";
 
     public double NorthAngleDegrees { get; set; }
@@ -103,6 +105,11 @@ public sealed class ModelCheckReport
         foreach (var link in ContextLinks)
         {
             sb.AppendLine($"Shading context: {link.Name} ({link.SurfaceCount:N0} surfaces)");
+        }
+
+        foreach (var (family, count) in GenericShadingSurfaces.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            sb.AppendLine($"Generic model shading: {family} ({count:N0} surfaces)");
         }
 
         sb.AppendLine($"{ZoneName}s: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");

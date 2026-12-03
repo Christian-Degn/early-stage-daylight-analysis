@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-03: Generic Model balconies in the primary building
+
+- Generic Model types named like balconies are included as opaque exterior shading by default. Names that
+  indicate glazing, windows or doors are excluded from automatic selection. Model → Generic model shading
+  allows a per-project inclusion choice by family/type when naming is ambiguous.
+- Extract included solid faces and mesh triangles in the primary source's coordinates. The preview, worker scene,
+  building fingerprint and diagnostic surface counts use the same geometry.
+
 ## 2026-12-03: 3D preview framing and material legend
 
 - Fit building and F frame the primary building. Fit selection and Fit all provide separate orbit targets.

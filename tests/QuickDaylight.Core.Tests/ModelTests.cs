@@ -322,6 +322,16 @@ public class WindowBuilderTests
 public class SimplifierRuleTests
 {
     [Theory]
+    [InlineData("Betonaltan: Type 01", true)]
+    [InlineData("Prefabricated balconies: Type 02", true)]
+    [InlineData("Altandør: Type 03", false)]
+    [InlineData("Glazed balcony door: Type 04", false)]
+    [InlineData("Altanværn glas: Type 05", false)]
+    [InlineData("Generic furniture: Type 06", false)]
+    public void Balcony_detection_distinguishes_opaque_shading_from_glazing(string name, bool expected) =>
+        Assert.Equal(expected, SimplifierRules.IsBalcony(name));
+
+    [Theory]
     [InlineData("OST_Floors", 0, 0, 1, Br18.Floor)]
     [InlineData("OST_Floors", 0, 0, -1, Br18.Ceiling)]
     [InlineData("OST_Floors", 1, 0, 0, Br18.ExteriorWall)]

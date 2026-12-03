@@ -1,4 +1,5 @@
 using Autodesk.Revit.DB;
+using QuickDaylight.Core.Simplifier;
 
 namespace QuickDaylight.Revit.Model;
 
@@ -48,4 +49,8 @@ internal sealed record ContextLink(string Id, string Name, Document Document, Tr
 internal sealed record ContextSelection
 {
     public HashSet<string> LinkIds { get; init; } = [];
+    public Dictionary<string, bool> GenericShading { get; init; } = new(StringComparer.Ordinal);
+
+    public bool IncludesGenericType(string familyType) =>
+        GenericShading.TryGetValue(familyType, out var included) ? included : SimplifierRules.IsBalcony(familyType);
 }

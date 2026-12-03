@@ -91,6 +91,16 @@ public sealed record SimplifierRules
         || (materialName?.Contains("glas", StringComparison.OrdinalIgnoreCase) ?? false)
         || transparency >= 50;
 
+    private static readonly string[] GlazedBalconyTerms = ["dør", "door", "dörr", "dorr", "doer", "tür", "glazing", "glas"];
+
+    /// <summary>Generic models named like an opaque balcony are included by default.</summary>
+    public static bool IsBalcony(string name) =>
+        (name.Contains("altan", StringComparison.OrdinalIgnoreCase) ||
+         name.Contains("balcon", StringComparison.OrdinalIgnoreCase) ||
+         name.Contains("balkon", StringComparison.OrdinalIgnoreCase)) &&
+        !LooksLikeWindow(name) &&
+        !GlazedBalconyTerms.Any(token => name.Contains(token, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>A generic model whose family or type name suggests a window (reported, not used).</summary>
     public static bool LooksLikeWindow(string name) =>
         name.Contains("vindue", StringComparison.OrdinalIgnoreCase)

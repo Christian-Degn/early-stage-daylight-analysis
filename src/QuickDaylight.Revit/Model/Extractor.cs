@@ -115,7 +115,7 @@ internal sealed partial class Extractor
         }
 
         // Read geometry and assign glazing to zones.
-        ExtractGeometry();
+        ExtractGeometry(contextSelection);
         CheckGenericModels();
         AssignGlazing(spaces);
         ResolveGlass(spaces);
@@ -318,11 +318,13 @@ internal sealed partial class Extractor
 
     // ---------------------------------------------------------------- geometry
 
-    private void ExtractGeometry()
+    private void ExtractGeometry(ContextSelection contextSelection)
     {
         var categories = _rules.Categories.Where(kv => kv.Value != SimplifyRule.Exclude)
             .Select(kv => Enum.TryParse<BuiltInCategory>(kv.Key, out var c) ? c : BuiltInCategory.INVALID)
             .Where(c => c != BuiltInCategory.INVALID)
+            .Append(BuiltInCategory.OST_GenericModel)
+            .Distinct()
             .ToList();
 
         var coarse = new Options { DetailLevel = ViewDetailLevel.Medium, ComputeReferences = false, IncludeNonVisibleObjects = false };
@@ -340,7 +342,16 @@ internal sealed partial class Extractor
             }
 
             var key = RevitConvert.CategoryKey(e);
-            var rule = _overrides.Rule(_rules, key, FamilyName(e));
+            var familyType = FamilyName(e);
+            var generic = key == "OST_GenericModel";
+            if (generic && (e.ViewSpecific || !contextSelection.IncludesGenericType(familyType)))
+            {
+                continue;
+            }
+
+            var rule = generic ? _overrides.SimplifyFamilyType.GetValueOrDefault(familyType, SimplifyRule.Faces)
+                : _overrides.Rule(_rules, key, familyType);
+            var previousCount = _surfaces.Count;
             try
             {
                 switch (rule)
@@ -351,14 +362,14 @@ internal sealed partial class Extractor
                             break; // panels and mullions are their own elements
                         }
 
-                        AddFaces(e, key, coarse);
+                        AddFaces(e, key, coarse, generic);
                         break;
 
                     case SimplifyRule.Box:
                         AddBox(e, key);
                         break;
 
-                    case SimplifyRule.Glazing when e is FamilyInstance fi:
+                    case SimplifyRule.Glazing when !generic && e is FamilyInstance fi:
                         AddGlazing(fi, key, fine);
                         break;
                 }
@@ -366,6 +377,12 @@ internal sealed partial class Extractor
             catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
             {
                 _report.Add(IssueSeverity.Warning, IssueCode.Other, $"Could not read geometry of {key} {e.Name}: {ex.Message}", e.Id.Value);
+            }
+
+            if (generic)
+            {
+                _report.GenericShadingSurfaces[familyType] = _report.GenericShadingSurfaces.GetValueOrDefault(familyType)
+                    + _surfaces.Count - previousCount;
             }
         }
     }
@@ -388,18 +405,38 @@ internal sealed partial class Extractor
         return e.GetPhaseStatus(phase.Id) is not (ElementOnPhaseStatus.Past or ElementOnPhaseStatus.Demolished or ElementOnPhaseStatus.Future);
     }
 
-    private void AddFaces(Element e, string key, Options options)
+    private void AddFaces(Element e, string key, Options options, bool genericShading)
     {
         var exterior = e is Wall w && w.WallType.Function == WallFunction.Exterior;
         var family = FamilyName(e);
         var triangles = 0;
         var n = 0;
-        foreach (var face in Faces(e.get_Geometry(options)))
+        var geometry = e.get_Geometry(options);
+        if (geometry is null)
         {
-            foreach (var (pts, normal) in Polygons(face))
+            return;
+        }
+
+        IEnumerable<GeometryObject> parts = genericShading ? ContextParts(geometry) : Faces(geometry);
+        foreach (var part in parts)
+        {
+            if (part is Face face)
             {
-                AddOpaque(new Surface($"{Short(key)}_{e.Id.Value}_{n++}", SimplifierRules.MaterialFor(key, normal, exterior), pts), e, key, family, MaterialName(face.MaterialElementId));
-                triangles += pts.Count - 2;
+                foreach (var (points, normal) in Polygons(face))
+                {
+                    var material = genericShading ? Br18.ExteriorWall : SimplifierRules.MaterialFor(key, normal, exterior);
+                    AddOpaque(new Surface($"{Short(key)}_{e.Id.Value}_{n++}", material, points), e, key, family, MaterialName(face.MaterialElementId));
+                    triangles += points.Count - 2;
+                }
+            }
+            else if (part is Mesh mesh)
+            {
+                var materialName = MaterialName(mesh.MaterialElementId);
+                foreach (var points in MeshPolygons(mesh, _source.Transform))
+                {
+                    AddOpaque(new Surface($"{Short(key)}_{e.Id.Value}_{n++}", Br18.ExteriorWall, points), e, key, family, materialName);
+                    triangles++;
+                }
             }
         }
 
@@ -521,12 +558,21 @@ internal sealed partial class Extractor
         _probes.Add(new GlazingProbe(fi.Id.Value, label, key, centre, main?.Normal ?? facing, window.GlassArea));
     }
 
+    public static IReadOnlyList<string> GenericModelTypes(AnalysisSource source) =>
+        new FilteredElementCollector(source.Geometry).OfCategory(BuiltInCategory.OST_GenericModel)
+            .WhereElementIsNotElementType()
+            .Where(element => !element.ViewSpecific && IsCurrent(element, source.Phase))
+            .Select(FamilyName)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     private void CheckGenericModels()
     {
         foreach (var fi in new FilteredElementCollector(_source.Geometry).OfCategory(BuiltInCategory.OST_GenericModel).WhereElementIsNotElementType().OfType<FamilyInstance>())
         {
             var name = $"{fi.Symbol?.FamilyName} {fi.Name}";
-            if (SimplifierRules.LooksLikeWindow(name))
+            if (SimplifierRules.LooksLikeWindow(name) && !_report.GenericShadingSurfaces.ContainsKey(FamilyName(fi)))
             {
                 _report.Add(IssueSeverity.Warning, IssueCode.GenericModelLooksLikeWindow, name.Trim(), fi.Id.Value);
             }

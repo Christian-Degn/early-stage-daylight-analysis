@@ -117,16 +117,9 @@ internal sealed partial class Extractor
             }
             else if (part is Mesh mesh)
             {
-                for (var i = 0; i < mesh.NumTriangles; i++)
+                foreach (var points in MeshPolygons(mesh, link.Transform))
                 {
-                    var triangle = mesh.get_Triangle(i);
-                    var a = RevitConvert.V(link.Transform.OfPoint(triangle.get_Vertex(0)));
-                    var b = RevitConvert.V(link.Transform.OfPoint(triangle.get_Vertex(1)));
-                    var c = RevitConvert.V(link.Transform.OfPoint(triangle.get_Vertex(2)));
-                    if (Vector3.Cross(b - a, c - a).LengthSquared() > 1e-12f)
-                    {
-                        AddPolygon([a, b, c], mesh.MaterialElementId);
-                    }
+                    AddPolygon(points, mesh.MaterialElementId);
                 }
             }
         }
@@ -134,6 +127,21 @@ internal sealed partial class Extractor
         if (triangles > 0)
         {
             _report.Triangles.Add(Short(category), family, triangles);
+        }
+    }
+
+    private static IEnumerable<List<Vector3>> MeshPolygons(Mesh mesh, Transform transform)
+    {
+        for (var i = 0; i < mesh.NumTriangles; i++)
+        {
+            var triangle = mesh.get_Triangle(i);
+            var a = RevitConvert.V(transform.OfPoint(triangle.get_Vertex(0)));
+            var b = RevitConvert.V(transform.OfPoint(triangle.get_Vertex(1)));
+            var c = RevitConvert.V(transform.OfPoint(triangle.get_Vertex(2)));
+            if (Vector3.Cross(b - a, c - a).LengthSquared() > 1e-12f)
+            {
+                yield return [a, b, c];
+            }
         }
     }
 

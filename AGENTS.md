@@ -150,7 +150,8 @@ Diagnostics export visibly confirms the saved folder. Revit verification on the 
 
 The Model tab glass-type table supports project names and LT edits and records the values used in new runs.
 The 3D preview frames the building independently of distant shading context and uses distinct material swatches.
-Interactive Revit verification is pending.
+Generic Model balconies can contribute shading in the primary building. Use Model → Generic model shading
+to confirm participating family types on the calibration model. Interactive Revit verification is pending.
 
 ## Next tasks (in order)
 

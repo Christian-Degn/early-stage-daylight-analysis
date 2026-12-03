@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-03: Visible radiance for illuminance
+
+- Generate the shared CPU and GPU sky matrix with `gendaymtx -O0` so the RGB-to-lux conversion receives
+  visible radiance. A controlled comparison with the same Honeybee geometry, sensors and settings identified
+  the former total-solar mode (`-O1`) as the main source of the illuminance bias.
+- Bump the sky cache format version and include the illuminance model in building fingerprints. Previous run
+  records remain available as history and their results are outdated until recalculated.
+
 ## 2026-12-03: Generic Model balconies in the primary building
 
 - Generic Model types named like balconies are included as opaque exterior shading by default. Names that

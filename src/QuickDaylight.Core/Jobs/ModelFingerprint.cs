@@ -11,16 +11,19 @@ namespace QuickDaylight.Core.Jobs;
 /// </summary>
 public static class ModelFingerprint
 {
+    // Results traced with the previous total-solar sky must be recalculated.
+    private const string IlluminanceModel = "illuminance:visible-sky";
+
     /// <summary>
     /// The building as Radiance sees it: every surface with its material (reflectance / glass LT) and the north
-    /// angle. Any change here can change the daylight in any room, so all results made before it are outdated.
+    /// angle, with the illuminance model used to calculate results.
     /// </summary>
     public static string Building(JobDefinition job)
     {
         var lines = job.Surfaces
             .Select(s => s.Material + ":" + string.Join(";", s.Vertices.Select(Point)))
             .OrderBy(l => l, StringComparer.Ordinal);
-        return Hash(lines.Prepend("north:" + Mm(job.NorthAngleDegrees * 1000)));
+        return Hash(lines.Prepend("north:" + Mm(job.NorthAngleDegrees * 1000)).Prepend(IlluminanceModel));
     }
 
     /// <summary>The room itself: floor outline and level, usage and merge group.</summary>

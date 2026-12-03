@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-03: 3D preview framing and material legend
+
+- Fit building and F frame the primary building. Fit selection and Fit all provide separate orbit targets.
+  Context stays in the scene and in the calculation. Pan uses the scale at the camera target, and the far
+  clipping plane follows the scene extent.
+- Model and legend use matching, distinct colors for the displayed material values. LT is shown and entered
+  to two decimal places. Existing numeric overrides retain their stored precision.
+
 ## 2026-12-03: Project glass-type table
 
 - Edit glass types in the Model tab or below the glass dropdown. The table starts with the existing types,

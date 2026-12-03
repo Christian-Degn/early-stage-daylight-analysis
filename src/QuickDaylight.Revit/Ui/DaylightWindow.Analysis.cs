@@ -370,7 +370,7 @@ internal sealed partial class DaylightWindow
             sb.AppendLine("Glass used in the analysis model");
             foreach (var glass in run.GlassSchedule)
             {
-                sb.AppendLine($"{glass.Name}  LT {glass.Lt:0.00#}  ({glass.Elements} element(s))");
+                sb.AppendLine($"{glass.Name}  LT {glass.Lt:0.00}  ({glass.Elements} element(s))");
             }
 
             sb.AppendLine();

@@ -12,7 +12,7 @@ internal static class GlassTypesWindow
     public static List<ProjectGlassType>? Edit(Window owner, IReadOnlyList<ProjectGlassType> catalog)
     {
         var rows = new ObservableCollection<GlassRow>(catalog.Select(type => new GlassRow(type.Id, type.Name,
-            type.Lt.ToString("0.00#", CultureInfo.CurrentCulture))));
+            type.Lt.ToString("0.00", CultureInfo.CurrentCulture))));
         var grid = new DataGrid
         {
             AutoGenerateColumns = false,
@@ -102,7 +102,7 @@ internal static class GlassTypesWindow
                     return;
                 }
 
-                proposed.Add(new ProjectGlassType(row.Id, name, Math.Round(lt, 3)));
+                proposed.Add(new ProjectGlassType(row.Id, name, Math.Round(lt, 2, MidpointRounding.AwayFromZero)));
             }
 
             result = proposed;

@@ -9,7 +9,7 @@ public sealed record ProjectGlassType(string Id, string Name, double Lt)
         Glass.Types.Select(type => new ProjectGlassType(type.Name, type.Name, type.Lt)).ToArray();
 
     [JsonIgnore]
-    public string Label => $"{Name} (LT {Lt:0.00#})";
+    public string Label => $"{Name} (LT {Lt:0.00})";
 }
 
 public readonly record struct GlassAssignment(double Lt, OverrideLayer Layer, string? TypeId, string Name);

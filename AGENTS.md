@@ -149,6 +149,7 @@ Shading links are selectable in the Model tab and affect the preview, current-re
 Diagnostics export visibly confirms the saved folder. Revit verification on the calibration model is pending.
 
 The Model tab glass-type table supports project names and LT edits and records the values used in new runs.
+The 3D preview frames the building independently of distant shading context and uses distinct material swatches.
 Interactive Revit verification is pending.
 
 ## Next tasks (in order)

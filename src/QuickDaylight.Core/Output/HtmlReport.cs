@@ -94,7 +94,7 @@ public static class HtmlReport
             foreach (var glass in d.CurrentGlassSchedule)
             {
                 sb.Append(CultureInfo.InvariantCulture,
-                    $"<tr><td>{E(glass.Name)}</td><td class=\"num\">{glass.Lt:0.00#}</td><td class=\"num\">{glass.Elements}</td></tr>");
+                    $"<tr><td>{E(glass.Name)}</td><td class=\"num\">{glass.Lt:0.00}</td><td class=\"num\">{glass.Elements}</td></tr>");
             }
 
             sb.Append("</table>");

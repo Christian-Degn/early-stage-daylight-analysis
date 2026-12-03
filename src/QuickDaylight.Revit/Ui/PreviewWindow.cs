@@ -10,6 +10,8 @@ using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using Autodesk.Revit.UI;
 using QuickDaylight.Core.Analysis;
+using PreviewBounds = QuickDaylight.Core.Geometry.PreviewBounds;
+using PreviewFraming = QuickDaylight.Core.Geometry.PreviewFraming;
 using QuickDaylight.Core.Materials;
 using QuickDaylight.Core.Model;
 using QuickDaylight.Core.Output;
@@ -83,6 +85,9 @@ internal sealed class PreviewWindow
 
     private Extraction _extraction = null!;
     private List<Vector3> _centroids = [];
+    private PreviewBounds _buildingBounds, _sceneBounds;
+    private readonly Dictionary<double, WColor> _materialColors = [];
+    private bool _fitWhenVisible;
     private Point3D _target;
     private double _yaw = -135, _pitch = 35, _distance = 100;
     private Point _mouseDown;
@@ -195,8 +200,16 @@ internal sealed class PreviewWindow
         host.MouseUp += OnMouseUp;
         host.MouseWheel += (_, e) =>
         {
-            _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.85 : 1.18), 1, 3000);
+            var limit = Math.Max(20, PreviewFraming.DistanceToFit(_sceneBounds, _camera.FieldOfView, ViewWidth, ViewHeight) * 2);
+            _distance = Math.Clamp(_distance * Math.Pow(0.85, e.Delta / 120.0), 0.35, limit);
             UpdateCamera();
+        };
+        _viewport.SizeChanged += (_, e) =>
+        {
+            if (_fitWhenVisible && e.NewSize.Width > 1 && e.NewSize.Height > 1)
+            {
+                FitCamera();
+            }
         };
         return host;
     }
@@ -218,7 +231,7 @@ internal sealed class PreviewWindow
         panel.Children.Add(Row(new TextBlock { Text = "Filter: ", VerticalAlignment = VerticalAlignment.Center, Width = 45 }, _filter));
         panel.Children.Add(new TextBlock
         {
-            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear\nWheel button: rotate · Shift+wheel button or right button: pan · Wheel: zoom · F: fit",
+            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear\nWheel button: rotate · Shift+wheel button or right button: pan · Wheel: zoom · F: fit building",
             Foreground = Brushes.Gray,
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
@@ -242,10 +255,15 @@ internal sealed class PreviewWindow
         panel.Children.Add(Row(new TextBlock { Text = "Override (° ccw): ", VerticalAlignment = VerticalAlignment.Center }, northBox, setNorth, resetNorth));
 
         var reload = WindowHelper.Button("Reload from Revit");
-        var fit = WindowHelper.Button("Fit view");
+        var fit = WindowHelper.Button("Fit building");
+        var fitSelection = WindowHelper.Button("Fit selection");
+        var fitAll = WindowHelper.Button("Fit all");
         reload.Click += (_, _) => Reload(resetCamera: false);
         fit.Click += (_, _) => FitCamera();
-        panel.Children.Add(Row(reload, fit));
+        fitSelection.Click += (_, _) => FitSelection();
+        fitAll.Click += (_, _) => FitCamera(_sceneBounds);
+        panel.Children.Add(Row(reload));
+        panel.Children.Add(Row(fit, fitSelection, fitAll));
         panel.Children.Add(new Expander
         {
             Header = new TextBlock { Text = "Model statistics", FontWeight = FontWeights.SemiBold },
@@ -307,6 +325,7 @@ internal sealed class PreviewWindow
     private void SetExtraction(Extraction extraction)
     {
         _extraction = extraction;
+        (_buildingBounds, _sceneBounds) = PreviewFraming.GetBounds(extraction.Job.Surfaces, extraction.Sources);
         _centroids = _extraction.Job.Surfaces
             .Select(s => s.Vertices.Aggregate(Vector3.Zero, (sum, v) => sum + new Vector3((float)v[0], (float)v[1], (float)v[2])) / s.Vertices.Length)
             .ToList();
@@ -378,6 +397,21 @@ internal sealed class PreviewWindow
         var surfaces = _extraction.Job.Surfaces;
         var sources = _extraction.Sources;
 
+        _materialColors.Clear();
+        if (Mode is ShowMode.Reflectance or ShowMode.GlassLt)
+        {
+            var showGlass = Mode == ShowMode.GlassLt;
+            var values = Enumerable.Range(0, surfaces.Count)
+                .Where(index => sources[index].IsGlass == showGlass)
+                .Select(index => DisplayValue(Value(index, showGlass) ?? 0))
+                .Distinct().Order();
+            var index = 0;
+            foreach (var value in values)
+            {
+                _materialColors.Add(value, MaterialColor(index++));
+            }
+        }
+
         // One mesh per material; the mode decides colour, ghosting and whether it can be picked.
         foreach (var byMaterial in Enumerable.Range(0, surfaces.Count).GroupBy(i => surfaces[i].Material))
         {
@@ -396,11 +430,11 @@ internal sealed class PreviewWindow
                     pickable = true;
                     break;
                 case ShowMode.Reflectance when !glass:
-                    material = Solid(Ramp(value ?? 0.5, 0, 1));
+                    material = Solid(LegendColor(value ?? 0.5));
                     pickable = true;
                     break;
                 case ShowMode.GlassLt when glass:
-                    material = Solid(Ramp(value ?? 0.7, 0.2, 1));
+                    material = Solid(LegendColor(value ?? 0.7));
                     pickable = true;
                     break;
                 case ShowMode.Reflectance:
@@ -464,6 +498,7 @@ internal sealed class PreviewWindow
         }
 
         group.Children.Add(NorthArrow());
+        group.Freeze();
         _scene.Content = group;
         _scene.Children.Add(_spaceBoxes); // after the opaque windows: the tinted box walls let them show through
         if (faintWindows is not null)
@@ -604,14 +639,17 @@ internal sealed class PreviewWindow
             var glass = Mode == ShowMode.GlassLt;
             var groups = Enumerable.Range(0, sources.Count)
                 .Where(i => sources[i].IsGlass == glass)
-                .GroupBy(i => Value(i, glass) ?? 0)
+                .GroupBy(i => DisplayValue(Value(i, glass) ?? 0))
                 .OrderBy(g => g.Key);
             foreach (var g in groups)
             {
                 var elements = g.Select(i => sources[i].ElementUid).Distinct().ToList();
+                var names = glass ? _extraction.Job.GlassSchedule.Where(entry => DisplayValue(entry.Lt) == g.Key)
+                    .Select(entry => entry.Name).Distinct().ToList() : [];
+                var label = names.Count == 1 ? $" ({names[0]})" : "";
                 Entry(
-                    glass ? Ramp(g.Key, 0.2, 1) : Ramp(g.Key, 0, 1),
-                    $"{(glass ? "LT" : "R")} {g.Key:0.00#} – {elements.Count} element(s)",
+                    LegendColor(g.Key),
+                    $"{(glass ? "LT" : "R")} {g.Key:0.00}{label} – {elements.Count} element(s)",
                     () => SelectElements(elements, additive: Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
             }
 
@@ -662,17 +700,30 @@ internal sealed class PreviewWindow
 
     private static DiffuseMaterial Ghost(WColor c) => new(new SolidColorBrush(c));
 
-    /// <summary>Blue → cyan → green → yellow → red over [min, max].</summary>
-    private static WColor Ramp(double value, double min, double max)
+    private static readonly WColor[] MaterialPalette =
+    [
+        WColor.FromRgb(0, 102, 187), WColor.FromRgb(221, 88, 16), WColor.FromRgb(143, 58, 158),
+        WColor.FromRgb(0, 132, 112), WColor.FromRgb(190, 49, 80), WColor.FromRgb(160, 113, 0),
+        WColor.FromRgb(70, 63, 151), WColor.FromRgb(84, 132, 27), WColor.FromRgb(0, 129, 158),
+        WColor.FromRgb(174, 85, 145), WColor.FromRgb(112, 69, 37), WColor.FromRgb(213, 147, 12),
+    ];
+
+    private static double DisplayValue(double value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
+    private WColor LegendColor(double value) =>
+        _materialColors.GetValueOrDefault(DisplayValue(value), WColor.FromRgb(120, 120, 120));
+
+    private static WColor MaterialColor(int index)
     {
-        var t = Math.Clamp((value - min) / (max - min), 0, 1);
-        (double R, double G, double B)[] stops = [(40, 70, 200), (40, 190, 220), (90, 200, 90), (250, 220, 50), (220, 50, 40)];
-        var x = t * (stops.Length - 1);
-        var i = Math.Min((int)x, stops.Length - 2);
-        var f = x - i;
-        var a = stops[i];
-        var b = stops[i + 1];
-        return WColor.FromRgb((byte)(a.R + ((b.R - a.R) * f)), (byte)(a.G + ((b.G - a.G) * f)), (byte)(a.B + ((b.B - a.B) * f)));
+        var color = MaterialPalette[index % MaterialPalette.Length];
+        if (index < MaterialPalette.Length)
+        {
+            return color;
+        }
+
+        var amount = Math.Min(0.24 + 0.08 * (index / MaterialPalette.Length - 1), 0.64);
+        return WColor.FromRgb((byte)(color.R + (255 - color.R) * amount),
+            (byte)(color.G + (255 - color.G) * amount), (byte)(color.B + (255 - color.B) * amount));
     }
 
     private static WColor CategoryColor(string? category) => category switch
@@ -696,7 +747,7 @@ internal sealed class PreviewWindow
 
     private Model3D NorthArrow()
     {
-        var (min, max) = Bounds();
+        var (min, max) = _buildingBounds;
         var size = (float)Math.Max(2, Math.Max(max.X - min.X, max.Y - min.Y) * 0.06);
         var angle = (_extraction.Report.NorthAngleDegrees + 90) * Math.PI / 180;
         var dir = new Vector3((float)Math.Cos(angle), (float)Math.Sin(angle), 0);
@@ -708,36 +759,41 @@ internal sealed class PreviewWindow
         return new GeometryModel3D(mesh, red) { BackMaterial = red };
     }
 
-    private (Vector3 Min, Vector3 Max) Bounds()
-    {
-        if (_centroids.Count == 0)
-        {
-            return (Vector3.Zero, Vector3.One);
-        }
-
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-        foreach (var s in _extraction.Job.Surfaces)
-        {
-            foreach (var v in s.Vertices)
-            {
-                var p = new Vector3((float)v[0], (float)v[1], (float)v[2]);
-                min = Vector3.Min(min, p);
-                max = Vector3.Max(max, p);
-            }
-        }
-
-        return (min, max);
-    }
-
     // ------------------------------------------------------------------ camera and mouse
+
+    private double ViewWidth => _viewport.ActualWidth > 1 ? _viewport.ActualWidth : 900;
+    private double ViewHeight => _viewport.ActualHeight > 1 ? _viewport.ActualHeight : 650;
 
     private void FitCamera()
     {
-        var (min, max) = Bounds();
-        _target = new Point3D((min.X + max.X) / 2, (min.Y + max.Y) / 2, (min.Z + max.Z) / 2);
-        _distance = Math.Max(10, (max - min).Length() * 1.1);
+        _fitWhenVisible = _viewport.ActualWidth <= 1 || _viewport.ActualHeight <= 1;
+        FitCamera(_buildingBounds);
+    }
+
+    private void FitCamera(PreviewBounds bounds)
+    {
+        var center = bounds.Center;
+        _target = new Point3D(center.X, center.Y, center.Z);
+        _distance = PreviewFraming.DistanceToFit(bounds, _camera.FieldOfView, ViewWidth, ViewHeight);
         UpdateCamera();
+    }
+
+    private void FitSelection()
+    {
+        var points = _extraction.Sources.Select((source, i) => (source, i))
+            .Where(item => _selectedElements.Contains(item.source.ElementUid))
+            .SelectMany(item => Vertices(item.i));
+        var zonePoints = _extraction.Spaces.Where(zone => _selectedSpaces.Contains(zone.Space.UniqueId) && zone.Floor is not null)
+            .SelectMany(zone => zone.Floor!.Vertices.SelectMany(point => new[]
+            {
+                new Vector3((float)point.X, (float)point.Y, (float)zone.FloorZ),
+                new Vector3((float)point.X, (float)point.Y, (float)(zone.FloorZ + BoxHeight(zone))),
+            }));
+        if (PreviewBounds.From(points.Concat(zonePoints)) is { } bounds)
+        {
+            _fitWhenVisible = false;
+            FitCamera(bounds);
+        }
     }
 
     private void UpdateCamera()
@@ -748,6 +804,10 @@ internal sealed class PreviewWindow
         _camera.Position = _target + offset;
         _camera.LookDirection = -offset;
         _camera.UpDirection = new Vector3D(0, 0, 1);
+        _camera.NearPlaneDistance = Math.Clamp(_distance / 500, 0.01, 10);
+        var center = _sceneBounds.Center;
+        var sceneOffset = (new Point3D(center.X, center.Y, center.Z) - _camera.Position).Length;
+        _camera.FarPlaneDistance = Math.Max(100, sceneOffset + _sceneBounds.Radius + 10);
     }
 
     /// <summary>Screen position of a model point, or null if it is behind the camera.</summary>
@@ -804,14 +864,15 @@ internal sealed class PreviewWindow
             var right = Vector3D.CrossProduct(look, new Vector3D(0, 0, 1));
             right.Normalize();
             var up = Vector3D.CrossProduct(right, look);
-            var scale = _distance * 0.0015;
+            var scale = 2 * _distance * Math.Tan(_camera.FieldOfView * Math.PI / 360) / ViewWidth;
             _target += (-right * d.X * scale) + (up * d.Y * scale);
             UpdateCamera();
         }
         else if (e.MiddleButton == MouseButtonState.Pressed)
         {
-            _yaw -= d.X * 0.4;
-            _pitch = Math.Clamp(_pitch + (d.Y * 0.4), -89, 89);
+            var degreesPerPixel = 165 / Math.Min(ViewWidth, ViewHeight);
+            _yaw -= d.X * degreesPerPixel;
+            _pitch = Math.Clamp(_pitch + (d.Y * degreesPerPixel), -89, 89);
             UpdateCamera();
         }
     }

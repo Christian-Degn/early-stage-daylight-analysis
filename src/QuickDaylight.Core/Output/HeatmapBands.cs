@@ -13,22 +13,22 @@ public sealed record HeatmapBand(int Index, int FromPercent, int ToPercent, Rgb 
     public string TypeName => $"DA_{FromPercent:00}-{ToPercent:00}";
 }
 
-/// <summary>Heatmap bands for point DA (brief section 8.3): 10 bands of 10 %, blue → yellow → red.</summary>
+/// <summary>Heatmap bands for point DA: 10 bands of 10 %, from dark purple to pale yellow.</summary>
 public static class HeatmapBands
 {
-    // Provisional colours until the current legend's colours are supplied.
+    // Sample Matplotlib's Magma at the midpoint of each DA band.
     private static readonly Rgb[] Colors =
     [
-        new(0, 40, 200),
-        new(0, 100, 255),
-        new(0, 170, 255),
-        new(90, 210, 200),
-        new(180, 230, 120),
-        new(255, 240, 0),
-        new(255, 190, 0),
-        new(255, 130, 0),
-        new(240, 60, 0),
-        new(200, 0, 0),
+        new(6, 5, 26),
+        new(37, 18, 85),
+        new(81, 18, 124),
+        new(120, 34, 129),
+        new(161, 48, 126),
+        new(202, 62, 114),
+        new(237, 90, 95),
+        new(252, 137, 97),
+        new(254, 183, 126),
+        new(253, 231, 169),
     ];
 
     public static IReadOnlyList<HeatmapBand> All { get; } =

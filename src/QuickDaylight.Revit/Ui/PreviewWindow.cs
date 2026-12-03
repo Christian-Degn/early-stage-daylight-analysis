@@ -47,6 +47,7 @@ internal sealed class PreviewWindow
     }
 
     private static readonly string[] ShowLabels = ["Model", "Model – reflectance", "Model – glass LT", "Spaces – category (boxes)", "Spaces – usage (boxes)"];
+    private const string GlassColorSettings = "preview-glass-colors";
 
     private static readonly (string Label, Func<SurfaceSource, bool> Match)[] Filters =
     [
@@ -87,6 +88,10 @@ internal sealed class PreviewWindow
     private List<Vector3> _centroids = [];
     private PreviewBounds _buildingBounds, _sceneBounds;
     private readonly Dictionary<double, WColor> _materialColors = [];
+    private readonly Dictionary<int, GlassLegendGroup> _glassGroups = [];
+    private readonly Dictionary<string, WColor> _glassColors = new(StringComparer.Ordinal);
+
+    private sealed record GlassLegendGroup(string Key, string Name, double Lt);
     private bool _fitWhenVisible;
     private Point3D _target;
     private double _yaw = -135, _pitch = 35, _distance = 100;
@@ -398,25 +403,31 @@ internal sealed class PreviewWindow
         var sources = _extraction.Sources;
 
         _materialColors.Clear();
-        if (Mode is ShowMode.Reflectance or ShowMode.GlassLt)
+        _glassGroups.Clear();
+        _glassColors.Clear();
+        if (Mode == ShowMode.GlassLt)
         {
-            var showGlass = Mode == ShowMode.GlassLt;
+            BuildGlassColors();
+        }
+        else if (Mode == ShowMode.Reflectance)
+        {
             var values = Enumerable.Range(0, surfaces.Count)
-                .Where(index => sources[index].IsGlass == showGlass)
-                .Select(index => DisplayValue(Value(index, showGlass) ?? 0))
-                .Distinct().Order();
-            var index = 0;
-            foreach (var value in values)
+                .Where(index => !sources[index].IsGlass)
+                .Select(index => DisplayValue(Value(index, false) ?? 0))
+                .Distinct().Order().ToList();
+            for (var index = 0; index < values.Count; index++)
             {
-                _materialColors.Add(value, MaterialColor(index++));
+                _materialColors.Add(values[index], PreviewColorPicker.DefaultColor(index));
             }
         }
 
-        // One mesh per material; the mode decides colour, ghosting and whether it can be picked.
-        foreach (var byMaterial in Enumerable.Range(0, surfaces.Count).GroupBy(i => surfaces[i].Material))
+        // Glass types with the same Radiance material can have different preview colors.
+        foreach (var byMaterial in Enumerable.Range(0, surfaces.Count)
+            .GroupBy(i => (surfaces[i].Material, GlassKey: _glassGroups.GetValueOrDefault(i)?.Key)))
         {
-            var glass = sources[byMaterial.First()].IsGlass;
-            var value = Value(byMaterial.First(), glass);
+            var first = byMaterial.First();
+            var glass = sources[first].IsGlass;
+            var value = Value(first, glass);
             System.Windows.Media.Media3D.Material material;
             bool pickable;
             switch (Mode)
@@ -434,7 +445,7 @@ internal sealed class PreviewWindow
                     pickable = true;
                     break;
                 case ShowMode.GlassLt when glass:
-                    material = Solid(LegendColor(value ?? 0.7));
+                    material = Solid(_glassColors[_glassGroups[first].Key]);
                     pickable = true;
                     break;
                 case ShowMode.Reflectance:
@@ -604,9 +615,19 @@ internal sealed class PreviewWindow
     {
         _legend.Children.Clear();
         var sources = _extraction.Sources;
-        void Entry(WColor color, string text, Action? select)
+        void Entry(WColor color, string text, Action? select, Action? editColor = null)
         {
-            var swatch = new Border { Width = 18, Height = 14, Background = new SolidColorBrush(color), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 6, 0) };
+            UIElement swatch;
+            if (editColor is null)
+            {
+                swatch = new Border { Width = 18, Height = 14, Background = new SolidColorBrush(color), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 6, 0) };
+            }
+            else
+            {
+                var button = PreviewColorPicker.Swatch(color, $"Change preview color for {text}");
+                button.Click += (_, _) => editColor();
+                swatch = button;
+            }
             var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Width = 260 };
             var row = Row(swatch, label);
             if (select is not null)
@@ -634,26 +655,37 @@ internal sealed class PreviewWindow
             Entry(WColor.FromRgb(200, 200, 200), "Window not counted (interior / no Space)", null);
         }
 
-        if (Mode is ShowMode.Reflectance or ShowMode.GlassLt)
+        if (Mode == ShowMode.GlassLt)
         {
-            var glass = Mode == ShowMode.GlassLt;
+            foreach (var group in _glassGroups.GroupBy(item => item.Value)
+                .OrderBy(item => item.Key.Lt).ThenBy(item => item.Key.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(item => item.Key.Key, StringComparer.Ordinal))
+            {
+                var entry = group.Key;
+                var elements = group.Select(item => sources[item.Key].ElementUid).Distinct().ToList();
+                var color = _glassColors[entry.Key];
+                Entry(color, $"LT {entry.Lt:0.00} ({entry.Name}) – {elements.Count} element(s)",
+                    () => SelectElements(elements, additive: Keyboard.Modifiers.HasFlag(ModifierKeys.Control)),
+                    () => EditGlassColor(entry, color));
+            }
+            Entry(WColor.FromRgb(225, 225, 225), "Other surfaces (ghosted)", null);
+        }
+        else if (Mode == ShowMode.Reflectance)
+        {
             var groups = Enumerable.Range(0, sources.Count)
-                .Where(i => sources[i].IsGlass == glass)
-                .GroupBy(i => DisplayValue(Value(i, glass) ?? 0))
+                .Where(i => !sources[i].IsGlass)
+                .GroupBy(i => DisplayValue(Value(i, false) ?? 0))
                 .OrderBy(g => g.Key);
             foreach (var g in groups)
             {
                 var elements = g.Select(i => sources[i].ElementUid).Distinct().ToList();
-                var names = glass ? _extraction.Job.GlassSchedule.Where(entry => DisplayValue(entry.Lt) == g.Key)
-                    .Select(entry => entry.Name).Distinct().ToList() : [];
-                var label = names.Count == 1 ? $" ({names[0]})" : "";
                 Entry(
                     LegendColor(g.Key),
-                    $"{(glass ? "LT" : "R")} {g.Key:0.00}{label} – {elements.Count} element(s)",
+                    $"R {g.Key:0.00} – {elements.Count} element(s)",
                     () => SelectElements(elements, additive: Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
             }
 
-            Entry(glass ? WColor.FromRgb(225, 225, 225) : WColor.FromRgb(170, 200, 255), glass ? "Other surfaces (ghosted)" : "Glass (ghosted)", null);
+            Entry(WColor.FromRgb(170, 200, 255), "Glass (ghosted)", null);
         }
         else if (Mode == ShowMode.SpaceCategory)
         {
@@ -700,30 +732,71 @@ internal sealed class PreviewWindow
 
     private static DiffuseMaterial Ghost(WColor c) => new(new SolidColorBrush(c));
 
-    private static readonly WColor[] MaterialPalette =
-    [
-        WColor.FromRgb(0, 102, 187), WColor.FromRgb(221, 88, 16), WColor.FromRgb(143, 58, 158),
-        WColor.FromRgb(0, 132, 112), WColor.FromRgb(190, 49, 80), WColor.FromRgb(160, 113, 0),
-        WColor.FromRgb(70, 63, 151), WColor.FromRgb(84, 132, 27), WColor.FromRgb(0, 129, 158),
-        WColor.FromRgb(174, 85, 145), WColor.FromRgb(112, 69, 37), WColor.FromRgb(213, 147, 12),
-    ];
-
     private static double DisplayValue(double value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
     private WColor LegendColor(double value) =>
         _materialColors.GetValueOrDefault(DisplayValue(value), WColor.FromRgb(120, 120, 120));
 
-    private static WColor MaterialColor(int index)
+    private static WColor WpfColor(Rgb color) => WColor.FromRgb(color.R, color.G, color.B);
+
+    private void BuildGlassColors()
     {
-        var color = MaterialPalette[index % MaterialPalette.Length];
-        if (index < MaterialPalette.Length)
+        var overrides = _source.LoadOverrides();
+        var spaceGlass = _extraction.Spaces.ToDictionary(space => space.Space.UniqueId, space => space.Settings.Glass);
+        var saved = LocalStore.For(_doc).LoadSettings<Dictionary<string, Rgb>>(GlassColorSettings);
+        for (var i = 0; i < _extraction.Sources.Count; i++)
         {
-            return color;
+            var source = _extraction.Sources[i];
+            if (!source.IsGlass)
+            {
+                continue;
+            }
+
+            var glass = overrides.ResolveGlass(source,
+                _extraction.SpaceOfSurface[i] is { } space ? spaceGlass.GetValueOrDefault(space) : null);
+            var lt = DisplayValue(Value(i, true) ?? glass.Lt);
+            var key = glass.TypeId is { } id ? "type:" + id : "lt:" + lt.ToString("0.00", CultureInfo.InvariantCulture);
+            _glassGroups[i] = new GlassLegendGroup(key, glass.Name, lt);
         }
 
-        var amount = Math.Min(0.24 + 0.08 * (index / MaterialPalette.Length - 1), 0.64);
-        return WColor.FromRgb((byte)(color.R + (255 - color.R) * amount),
-            (byte)(color.G + (255 - color.G) * amount), (byte)(color.B + (255 - color.B) * amount));
+        var groups = _glassGroups.Values.Distinct().OrderBy(group => group.Lt)
+            .ThenBy(group => group.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(group => group.Key, StringComparer.Ordinal).ToList();
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var key = groups[i].Key;
+            _glassColors[key] = saved.TryGetValue(key, out var color) ? WpfColor(color) : PreviewColorPicker.DefaultColor(i);
+        }
+    }
+
+    private void EditGlassColor(GlassLegendGroup entry, WColor current)
+    {
+        if (!PreviewColorPicker.Edit(_window, entry.Name, current, out var color))
+        {
+            return;
+        }
+
+        try
+        {
+            var store = LocalStore.For(_doc);
+            var saved = store.LoadSettings<Dictionary<string, Rgb>>(GlassColorSettings);
+            if (color is { } custom)
+            {
+                saved[entry.Key] = custom;
+            }
+            else
+            {
+                saved.Remove(entry.Key);
+            }
+            store.SaveSettings(GlassColorSettings, saved);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(_window, $"Preview color could not be saved: {ex.Message}", "Dagslys");
+            return;
+        }
+
+        BuildScene();
     }
 
     private static WColor CategoryColor(string? category) => category switch

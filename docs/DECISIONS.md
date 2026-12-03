@@ -2,6 +2,15 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-03: Magma heatmap and editable glass swatches
+
+- Use Matplotlib's Magma for the point daylight autonomy heatmap, from dark purple at low DA to pale yellow at
+  high DA. Point daylight autonomy band limits stay the same.
+- Use a high-contrast palette in the material preview. Click a glass LT legend swatch to choose a palette color
+  or enter a custom hex color. Save colors locally per project, by stable glass type key or by displayed LT for
+  existing numeric overrides. Color preferences affect
+  the preview only. They are separate from assigned LT values, Radiance materials, and analysis results.
+
 ## 2026-12-03: Visible radiance for illuminance
 
 - Generate the shared CPU and GPU sky matrix with `gendaymtx -O0` so the RGB-to-lux conversion receives

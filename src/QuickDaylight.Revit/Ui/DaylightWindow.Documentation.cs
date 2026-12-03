@@ -246,6 +246,7 @@ internal sealed partial class DaylightWindow
             _extraction.Report.NorthAngleDegrees, images, rows)
         {
             ZoneName = _source.ZoneName,
+            CurrentGlassSchedule = _extraction.Job.GlassSchedule,
         };
         return ExportCommand.WriteReport(name, folder, report, new StringBuilder());
     }

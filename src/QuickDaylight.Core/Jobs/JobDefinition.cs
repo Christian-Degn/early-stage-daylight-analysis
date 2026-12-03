@@ -14,6 +14,8 @@ namespace QuickDaylight.Core.Jobs;
 /// </summary>
 public sealed record JobDefinition
 {
+    public List<GlassUse> GlassSchedule { get; init; } = [];
+
     public string Name { get; init; } = "job";
 
     /// <summary>EPW path. Null or empty: the bundled DRY 2001–2010 file.</summary>

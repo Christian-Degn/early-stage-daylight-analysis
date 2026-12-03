@@ -2,6 +2,15 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-03: Project glass-type table
+
+- Edit glass types in the Model tab or below the glass dropdown. The table starts with the existing types,
+  supports renaming, editing LT and adding rows, and uses the same storage as other project material overrides.
+- Assignments use stable type keys. An LT edit updates every assignment of the type and makes affected model
+  results outdated. Existing numeric overrides retain their values until assigned to a type or cleared.
+- New run reports and result files record the glass names and LT values used by the Worker at run time.
+  The HTML study report lists the glass schedule for the current model.
+
 ## 2026-12-01: Explicit Revit shading links and diagnostics confirmation
 
 - The Real Bright II reference model needs a separate linked shading model in addition to its primary geometry.

@@ -1,3 +1,4 @@
+using QuickDaylight.Core.Materials;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -35,6 +36,7 @@ public sealed record ReportData(
     IReadOnlyList<ReportRow> Rows)
 {
     public string ZoneName { get; init; } = "Space";
+    public IReadOnlyList<GlassUse> CurrentGlassSchedule { get; init; } = [];
 }
 
 /// <summary>
@@ -85,6 +87,18 @@ public static class HtmlReport
         }
 
         sb.Append(CultureInfo.InvariantCulture, $"<span>Not analysed: {d.Rows.Count(r => string.IsNullOrEmpty(r.Category))}</span></p>");
+
+        if (d.CurrentGlassSchedule.Count > 0)
+        {
+            sb.Append("<h2>Glass in the current analysis model</h2><table class=\"results\"><tr><th>Glass type</th><th>LT</th><th>Elements</th></tr>");
+            foreach (var glass in d.CurrentGlassSchedule)
+            {
+                sb.Append(CultureInfo.InvariantCulture,
+                    $"<tr><td>{E(glass.Name)}</td><td class=\"num\">{glass.Lt:0.00#}</td><td class=\"num\">{glass.Elements}</td></tr>");
+            }
+
+            sb.Append("</table>");
+        }
 
         if (d.Images.Count > 0)
         {

@@ -10,6 +10,41 @@ public class OverrideTests
     private static SurfaceSource Wall => new("uid-1", 1, "OST_Walls", "Basic Wall: A_Indervaeg-150mm", "Gips hvid", Br18.InteriorWall, false);
 
     [Fact]
+    public void Named_assignments_survive_project_type_rename_and_json_roundtrip()
+    {
+        var glass = new SurfaceSource("window", 1, "OST_Windows", "Win:01", "", "glass", true);
+        var settings = new OverrideSet();
+        settings.GlassTypeByElement[glass.ElementUid] = "SKN176";
+        var edited = settings with
+        {
+            GlassTypes = settings.GlassCatalog.Select(type => type.Id == "SKN176"
+                ? type with { Name = "Project acoustic glazing", Lt = 0.592 }
+                : type).ToList(),
+        };
+        var options = QuickDaylight.Core.Jobs.Json.Options;
+        var saved = System.Text.Json.JsonSerializer.Serialize(edited, options);
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<OverrideSet>(saved, options)!;
+
+        Assert.Equal(new GlassAssignment(0.592, OverrideLayer.Element, "SKN176", "Project acoustic glazing"),
+            reopened.ResolveGlass(glass, null));
+        Assert.Equal(new GlassUse("Project acoustic glazing", 0.592, 1),
+            Assert.Single(reopened.GlassSchedule([glass, glass], [null, null], new Dictionary<string, string?>())));
+        Assert.Equal((0.592, OverrideLayer.Space), reopened.GlassLt(glass with { ElementUid = "another" }, "skn176"));
+    }
+
+    [Fact]
+    public void Legacy_element_lt_takes_priority_over_new_family_assignment()
+    {
+        var glass = new SurfaceSource("window", 1, "OST_Windows", "Win:01", "", "glass", true);
+        var settings = new OverrideSet();
+        settings.GlassElement[glass.ElementUid] = 0.52;
+        settings.GlassTypeByFamily[glass.FamilyType] = "SKN176";
+
+        Assert.Equal((0.52, OverrideLayer.Element), settings.GlassLt(glass, null));
+        Assert.Equal((0.61, OverrideLayer.FamilyType), settings.GlassLt(glass with { ElementUid = "replacement" }, null));
+    }
+
+    [Fact]
     public void Default_is_br18()
     {
         var (r, layer) = new OverrideSet().Reflectance(Wall);

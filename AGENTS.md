@@ -148,6 +148,9 @@ The separate Accelerad runtime is installed locally. See docs/VALIDATION.md for 
 Shading links are selectable in the Model tab and affect the preview, current-result checks, and worker scene.
 Diagnostics export visibly confirms the saved folder. Revit verification on the calibration model is pending.
 
+The Model tab glass-type table supports project names and LT edits and records the values used in new runs.
+Interactive Revit verification is pending.
+
 ## Next tasks (in order)
 
 1. **Calibrate the Documentation template** against Grasshopper/Honeybee and LightStanza results on the

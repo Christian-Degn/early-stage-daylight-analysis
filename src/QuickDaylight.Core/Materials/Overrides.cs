@@ -40,6 +40,9 @@ public sealed record OverrideSet
     public Dictionary<string, double> FamilyType { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> Element { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> GlassFamilyType { get; init; } = new(StringComparer.Ordinal);
+    public List<ProjectGlassType> GlassTypes { get; init; } = [];
+    public Dictionary<string, string> GlassTypeByFamily { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> GlassTypeByElement { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> GlassElement { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, SimplifyRule> SimplifyFamilyType { get; init; } = new(StringComparer.Ordinal);
 
@@ -47,7 +50,7 @@ public sealed record OverrideSet
     public double? NorthAngleDegrees { get; init; }
 
     public int Count =>
-        SurfaceType.Count + RevitMaterial.Count + FamilyType.Count + Element.Count + GlassFamilyType.Count + GlassElement.Count + SimplifyFamilyType.Count +
+        SurfaceType.Count + RevitMaterial.Count + FamilyType.Count + Element.Count + GlassFamilyType.Count + GlassElement.Count + GlassTypes.Count + GlassTypeByFamily.Count + GlassTypeByElement.Count + SimplifyFamilyType.Count +
         (NorthAngleDegrees is null ? 0 : 1);
 
     /// <summary>Reflectance of an opaque surface: element → family type → Revit material → surface type → BR18 default.</summary>
@@ -76,25 +79,67 @@ public sealed record OverrideSet
         return (Br18.DefaultReflectance(s.SurfaceType), OverrideLayer.Default);
     }
 
-    /// <summary>Glass LT: element → family type → the Space's glass override (DA_GlassOverride) → default (Klar).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<ProjectGlassType> GlassCatalog => GlassTypes.Count == 0 ? ProjectGlassType.Defaults : GlassTypes;
+
+    /// <summary>Looks up the stable key. The built-in keys also recognise existing Space assignments.</summary>
+    public ProjectGlassType? FindGlassType(string? id) =>
+        string.IsNullOrWhiteSpace(id) ? null : GlassCatalog.FirstOrDefault(type =>
+            string.Equals(type.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
+
     public (double Lt, OverrideLayer Layer) GlassLt(SurfaceSource s, string? spaceGlassType)
     {
-        if (GlassElement.TryGetValue(s.ElementUid, out var v))
+        var resolved = ResolveGlass(s, spaceGlassType);
+        return (resolved.Lt, resolved.Layer);
+    }
+
+    /// <summary>Element → family type → Space or Room → project default. Existing numeric overrides remain valid.</summary>
+    public GlassAssignment ResolveGlass(SurfaceSource s, string? spaceGlassType)
+    {
+        static GlassAssignment Named(ProjectGlassType t, OverrideLayer layer) => new(t.Lt, layer, t.Id, t.Name);
+
+        if (GlassTypeByElement.TryGetValue(s.ElementUid, out var elementType) && FindGlassType(elementType) is { } element)
         {
-            return (v, OverrideLayer.Element);
+            return Named(element, OverrideLayer.Element);
         }
 
-        if (s.FamilyType.Length > 0 && GlassFamilyType.TryGetValue(s.FamilyType, out v))
+        if (GlassElement.TryGetValue(s.ElementUid, out var value))
         {
-            return (v, OverrideLayer.FamilyType);
+            return new(value, OverrideLayer.Element, null, "Custom LT (existing)");
         }
 
-        if (Glass.Find(spaceGlassType) is { } type)
+        if (s.FamilyType.Length > 0 && GlassTypeByFamily.TryGetValue(s.FamilyType, out var familyType) &&
+            FindGlassType(familyType) is { } family)
         {
-            return (type.Lt, OverrideLayer.Space);
+            return Named(family, OverrideLayer.FamilyType);
         }
 
-        return (Glass.Default.Lt, OverrideLayer.Default);
+        if (s.FamilyType.Length > 0 && GlassFamilyType.TryGetValue(s.FamilyType, out value))
+        {
+            return new(value, OverrideLayer.FamilyType, null, "Custom LT (existing)");
+        }
+
+        return FindGlassType(spaceGlassType) is { } zone
+            ? Named(zone, OverrideLayer.Space)
+            : Named(FindGlassType(Glass.Default.Name) ?? ProjectGlassType.Defaults[0], OverrideLayer.Default);
+    }
+
+    public List<GlassUse> GlassSchedule(IReadOnlyList<SurfaceSource> surfaces, IReadOnlyList<string?> spaceIds,
+        IReadOnlyDictionary<string, string?> spaceGlass)
+    {
+        return surfaces.Select((surface, index) => (surface, index))
+            .Where(item => item.surface.IsGlass)
+            .Select(item =>
+            {
+                var glass = ResolveGlass(item.surface, spaceIds[item.index] is { } id ? spaceGlass.GetValueOrDefault(id) : null);
+                return (item.surface.ElementUid, glass.Name, Lt: Math.Round(Math.Clamp(glass.Lt, 0.01, 1) * 1000) / 1000);
+            })
+            .Distinct()
+            .GroupBy(item => (item.Name, item.Lt))
+            .Select(group => new GlassUse(group.Key.Name, group.Key.Lt, group.Count()))
+            .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.Lt)
+            .ToList();
     }
 
     /// <summary>The simplification rule for an element: the family type override, else the category rule.</summary>

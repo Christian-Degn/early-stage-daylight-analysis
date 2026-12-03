@@ -186,6 +186,7 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
             Started = started,
             Engine = engineName,
             EngineDetail = engineDetail,
+            GlassSchedule = resolved.GlassSchedule,
             Preset = preset.Name,
             RadianceParameters = preset.RadianceParameters,
             GridSpacing = preset.GridSpacing,

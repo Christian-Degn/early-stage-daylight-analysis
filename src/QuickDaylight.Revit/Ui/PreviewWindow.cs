@@ -609,10 +609,9 @@ internal sealed class PreviewWindow
             foreach (var g in groups)
             {
                 var elements = g.Select(i => sources[i].ElementUid).Distinct().ToList();
-                var name = glass ? Glass.Types.FirstOrDefault(t => Math.Abs(t.Lt - g.Key) < 0.0005)?.Name : null;
                 Entry(
                     glass ? Ramp(g.Key, 0.2, 1) : Ramp(g.Key, 0, 1),
-                    $"{(glass ? "LT" : "R")} {g.Key:0.00}{(name is null ? "" : $" ({name})")} – {elements.Count} element(s)",
+                    $"{(glass ? "LT" : "R")} {g.Key:0.00#} – {elements.Count} element(s)",
                     () => SelectElements(elements, additive: Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
             }
 
@@ -1129,36 +1128,48 @@ internal sealed class PreviewWindow
         _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
         _selectionPanel.Children.Add(new TextBlock { Text = "Changes apply at once (pick a value, or type and press Enter).", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap });
 
-        // Glass: choose who it applies to, then pick a type or type an LT.
         if (glassIdx.Count > 0)
         {
             var windows = glassIdx.Select(i => _extraction.Sources[i].ElementUid).Distinct().ToList();
-            var windowFamilies = glassIdx.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
+            var familiesWithGlass = glassIdx.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
+            var spaceGlass = _extraction.Spaces.ToDictionary(zone => zone.Space.UniqueId, zone => zone.Settings.Glass);
+            var assigned = glassIdx.Select(i => overrides.ResolveGlass(_extraction.Sources[i],
+                    _extraction.SpaceOfSurface[i] is { } uid ? spaceGlass.GetValueOrDefault(uid) : null).TypeId)
+                .Distinct().ToList();
             _selectionPanel.Children.Add(Header("Glass"));
-            var scope = new ComboBox { ItemsSource = new[] { $"Selected windows ({windows.Count})", $"Their family types ({windowFamilies.Count})" }, SelectedIndex = 0, Width = 300 };
-            var current = Value(glassIdx[0], true) ?? Glass.Default.Lt;
-            var type = new ComboBox { ItemsSource = Glass.Types.Select(t => $"{t.Name} (LT {t.Lt:0.00})").ToList(), Width = 200, SelectedIndex = Glass.Types.ToList().FindIndex(t => Math.Abs(t.Lt - current) < 0.0005) };
-            var lt = new TextBox { Width = 60, Text = current.ToString("0.00", CultureInfo.InvariantCulture) };
-            void ApplyGlass(double v) => SaveOverrides(o => SetAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, v, o), "glass LT", reextract: false);
-            type.SelectionChanged += (_, _) =>
+            var scopes = new List<string> { $"Selected windows ({windows.Count})" };
+            if (familiesWithGlass.Count > 0)
             {
-                if (type.SelectedIndex >= 0)
+                scopes.Add($"Their family types ({familiesWithGlass.Count})");
+            }
+
+            var scope = new ComboBox { ItemsSource = scopes, SelectedIndex = 0, Width = 260 };
+            var catalog = overrides.GlassCatalog.ToList();
+            var type = new ComboBox
+            {
+                ItemsSource = catalog,
+                DisplayMemberPath = nameof(ProjectGlassType.Label),
+                Width = 210,
+                SelectedIndex = assigned.Count == 1 ? catalog.FindIndex(item => item.Id == assigned[0]) : -1,
+            };
+            var apply = Theme.Secondary("Apply");
+            apply.MinWidth = 0;
+            apply.IsEnabled = type.SelectedItem is ProjectGlassType;
+            type.SelectionChanged += (_, _) => apply.IsEnabled = type.SelectedItem is ProjectGlassType;
+            apply.Click += (_, _) =>
+            {
+                if (type.SelectedItem is ProjectGlassType selected)
                 {
-                    ApplyGlass(Glass.Types[type.SelectedIndex].Lt);
+                    SaveOverrides(o => SetGlassType(o, scope.SelectedIndex != 0,
+                        scope.SelectedIndex == 0 ? windows : familiesWithGlass, selected.Id), "assign glass type", reextract: false);
                 }
             };
-            OnCommit(lt, text =>
-            {
-                if (TryValue(text, 0.01, 1, out var v))
-                {
-                    ApplyGlass(v);
-                }
-            });
-            var reset = WindowHelper.Button("Reset to default");
-            reset.Click += (_, _) => SaveOverrides(o => RemoveAll(scope.SelectedIndex == 0 ? o.GlassElement : o.GlassFamilyType, scope.SelectedIndex == 0 ? windows : windowFamilies, o), "reset glass LT", reextract: false);
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Type: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, type));
-            _selectionPanel.Children.Add(Row(new TextBlock { Text = "LT: ", Width = 50, VerticalAlignment = VerticalAlignment.Center }, lt, reset));
+            var reset = Theme.Secondary("Clear override");
+            reset.Click += (_, _) => SaveOverrides(o => SetGlassType(o, scope.SelectedIndex != 0,
+                scope.SelectedIndex == 0 ? windows : familiesWithGlass, null), "reset glass type", reextract: false);
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "For", Width = 50, VerticalAlignment = VerticalAlignment.Center }, scope));
+            _selectionPanel.Children.Add(Row(new TextBlock { Text = "Type", Width = 50, VerticalAlignment = VerticalAlignment.Center }, type, apply));
+            _selectionPanel.Children.Add(Row(EditGlassTypesButton(), reset));
         }
 
         // Reflectance.
@@ -1277,22 +1288,30 @@ internal sealed class PreviewWindow
                 settings => settings with { Excluded = value });
         };
 
-        var glassNames = new[] { "(mixed)", "(default)" }.Concat(Glass.Types.Select(t => t.Name)).ToList();
-        var glasses = spaces.Select(s => Glass.Find(s.Settings.Glass)?.Name ?? "(default)").Distinct().ToList();
-        var glass = new ComboBox { ItemsSource = glassNames, SelectedIndex = glasses.Count == 1 ? glassNames.IndexOf(glasses[0]) : 0, Width = 160 };
+        var catalog = _source.LoadOverrides();
+        var defaultChoice = new ProjectGlassType("", "(project default)", catalog.FindGlassType(Glass.Default.Name)?.Lt ?? Glass.Default.Lt);
+        var glassChoices = new[] { defaultChoice }.Concat(catalog.GlassCatalog).ToList();
+        var glasses = spaces.Select(s => catalog.FindGlassType(s.Settings.Glass)?.Id ?? "").Distinct().ToList();
+        var glass = new ComboBox
+        {
+            ItemsSource = glassChoices,
+            DisplayMemberPath = nameof(ProjectGlassType.Label),
+            SelectedIndex = glasses.Count == 1 ? glassChoices.FindIndex(item => item.Id == glasses[0]) : -1,
+            Width = 210,
+        };
         glass.SelectionChanged += (_, _) =>
         {
-            if (glass.SelectedIndex > 0)
+            if (glass.SelectedItem is ProjectGlassType selected)
             {
-                var value = glass.SelectedIndex == 1 ? null : (string)glass.SelectedItem;
-                EditZones(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, value ?? ""),
-                    settings => settings with { Glass = value });
+                EditZones(spaces, s => SpaceParameters.SetText(s.Space, ParameterSchema.GlassOverride, selected.Id),
+                    settings => settings with { Glass = selected.Id.Length == 0 ? null : selected.Id });
             }
         };
 
         _selectionPanel.Children.Add(Row(new TextBlock { Text = "Usage: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, usage));
         _selectionPanel.Children.Add(exclude);
         _selectionPanel.Children.Add(Row(new TextBlock { Text = "Glass: ", Width = 90, VerticalAlignment = VerticalAlignment.Center }, glass));
+        _selectionPanel.Children.Add(Row(EditGlassTypesButton()));
 
         _selectionPanel.Children.Add(Header("Merge"));
         var groups = spaces.Select(s => s.MergeGroup ?? "").Distinct().ToList();
@@ -1392,12 +1411,50 @@ internal sealed class PreviewWindow
                 : MaterialIds.Opaque(overrides.Reflectance(source).Reflectance);
             return surface with { Material = id };
         }).ToList();
-        _extraction = _extraction with { Job = _extraction.Job with { Surfaces = surfaces } };
+        _extraction = _extraction with { Job = _extraction.Job with
+            {
+                Surfaces = surfaces,
+                GlassSchedule = overrides.GlassSchedule(_extraction.Sources, _extraction.SpaceOfSurface, glassOfSpace),
+            } };
         BuildScene();
         UpdateInfo();
         ShowSelection();
         Extracted?.Invoke(_extraction);
         RefreshResults();
+    }
+
+    public Button EditGlassTypesButton()
+    {
+        var edit = Theme.Secondary("Edit glass types…");
+        edit.Click += (_, _) =>
+        {
+            var current = _source.LoadOverrides().GlassCatalog;
+            if (GlassTypesWindow.Edit(_window, current) is { } updated && !updated.SequenceEqual(current))
+            {
+                SaveOverrides(o => o with { GlassTypes = updated }, "edit glass types", reextract: false);
+            }
+        };
+        return edit;
+    }
+
+    private static OverrideSet SetGlassType(OverrideSet overrides, bool byFamily, IEnumerable<string> keys, string? id)
+    {
+        var types = byFamily ? overrides.GlassTypeByFamily : overrides.GlassTypeByElement;
+        var values = byFamily ? overrides.GlassFamilyType : overrides.GlassElement;
+        foreach (var key in keys)
+        {
+            values.Remove(key);
+            if (id is null)
+            {
+                types.Remove(key);
+            }
+            else
+            {
+                types[key] = id;
+            }
+        }
+
+        return overrides;
     }
 
     private static OverrideSet SetAll(Dictionary<string, double> map, IEnumerable<string> keys, double value, OverrideSet o)

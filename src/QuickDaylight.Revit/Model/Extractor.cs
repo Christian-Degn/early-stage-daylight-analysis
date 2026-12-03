@@ -157,6 +157,8 @@ internal sealed partial class Extractor
             }
         }
 
+        var spaceGlass = spaces.ToDictionary(space => space.Space.UniqueId, space => space.Settings.Glass);
+        job = job with { GlassSchedule = _overrides.GlassSchedule(_sources, spaceOfSurface, spaceGlass) };
         return new Extraction(job, _report, spaces, _sources, [.. spaceOfSurface]);
     }
 

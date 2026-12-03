@@ -575,6 +575,7 @@ internal sealed partial class DaylightWindow
 
         p.Children.Add(tools);
         AddContextControls(p);
+        p.Children.Add(Theme.Row(_preview.EditGlassTypesButton()));
 
         var outer = new StackPanel();
         outer.Children.Add(p);

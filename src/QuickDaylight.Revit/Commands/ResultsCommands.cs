@@ -327,7 +327,10 @@ public sealed class ExportCommand : IExternalCommand
             ? $"Preset {string.Join(" / ", presets)} · weather file DRY_2001-2010.epw (unless changed) · Radiance (CPU)"
             : "No results yet";
         return WriteReport(name, folder, new ReportData(doc.Title, linkName, DateTimeOffset.Now, runInfo,
-            extraction.Report.NorthAngleDegrees, images, rows), log);
+            extraction.Report.NorthAngleDegrees, images, rows)
+        {
+            CurrentGlassSchedule = extraction.Job.GlassSchedule,
+        }, log);
     }
 
     internal static (string Name, string Folder) CreateReportFolder(string title, string parentFolder)

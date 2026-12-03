@@ -305,6 +305,7 @@ internal sealed partial class DaylightWindow
                 WeatherFile = run.WeatherFile,
                 Level = levelName,
                 Template = template,
+                GlassSchedule = run.GlassSchedule,
                 Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, levelOf.GetValueOrDefault(s.Id)?.Name ?? "") with
                 {
                     Template = template,
@@ -364,6 +365,17 @@ internal sealed partial class DaylightWindow
         sb.AppendLine($"Level: {(run.Level.Length > 0 ? run.Level : "–")}   Run name: {run.Name ?? "–"}   (Dagslys window; nothing written to the model)");
         sb.AppendLine($"Run folder: {folder}");
         sb.AppendLine();
+        if (run.GlassSchedule.Count > 0)
+        {
+            sb.AppendLine("Glass used in the analysis model");
+            foreach (var glass in run.GlassSchedule)
+            {
+                sb.AppendLine($"{glass.Name}  LT {glass.Lt:0.00#}  ({glass.Elements} element(s))");
+            }
+
+            sb.AppendLine();
+        }
+
         sb.AppendLine($"  {_source.ZoneName,-36} {"sDA",5}  {"Category",-16} {"Usage",-11} Change since its previous run");
         foreach (var r in run.Rooms.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {

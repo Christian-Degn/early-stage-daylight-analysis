@@ -19,17 +19,38 @@ public sealed class HeatmapPaletteTests
         Assert.Same(HeatmapBands.All, HeatmapBands.ForPalette((HeatmapPalette)999));
     }
 
+    [Theory]
+    [InlineData(HeatmapPalette.RdBu_r)]
+    [InlineData(HeatmapPalette.RdYlBu_r)]
+    public void Reversed_diverging_palettes_put_blue_at_low_DA(HeatmapPalette palette)
+    {
+        var bands = HeatmapBands.ForPalette(palette);
+        Assert.True(bands[0].Color.B > bands[0].Color.R);
+        Assert.True(bands[^1].Color.R > bands[^1].Color.B);
+    }
+
+    [Theory]
+    [InlineData("Viridis", HeatmapPalette.RdBu_r)]
+    [InlineData("Cividis", HeatmapPalette.RdYlBu_r)]
+    [InlineData("RdBu_r", HeatmapPalette.RdBu_r)]
+    [InlineData("RdYlBu_r", HeatmapPalette.RdYlBu_r)]
+    [InlineData("Plasma", HeatmapPalette.Plasma)]
+    [InlineData(null, HeatmapPalette.Magma)]
+    [InlineData("unknown", HeatmapPalette.Magma)]
+    public void Saved_palette_uses_the_current_name_or_its_replacement(string? name, HeatmapPalette palette) =>
+        Assert.Equal(palette, HeatmapBands.FromSavedPalette(name));
+
     [Fact]
     public void Report_legend_uses_the_selected_palette()
     {
         var report = new ReportData("Project", "Model", DateTimeOffset.UtcNow, "", 0, [new("Plan", "plan.png")], [])
         {
-            HeatmapPalette = HeatmapPalette.Cividis,
+            HeatmapPalette = HeatmapPalette.RdBu_r,
         };
 
         var html = HtmlReport.Build(report);
 
-        foreach (var band in HeatmapBands.ForPalette(HeatmapPalette.Cividis))
+        foreach (var band in HeatmapBands.ForPalette(HeatmapPalette.RdBu_r))
         {
             Assert.Contains($"background:rgb({band.Color})", html);
         }

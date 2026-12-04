@@ -17,17 +17,14 @@ internal static class LocalStore
 
     private sealed record HeatmapSettings
     {
-        public HeatmapPalette Palette { get; init; } = HeatmapPalette.Magma;
+        public string? Palette { get; init; }
     }
 
-    public static HeatmapPalette LoadHeatmapPalette(ResultStore store)
-    {
-        var saved = store.LoadSettings<HeatmapSettings>("heatmap").Palette;
-        return Enum.IsDefined(saved) ? saved : HeatmapPalette.Magma;
-    }
+    public static HeatmapPalette LoadHeatmapPalette(ResultStore store) =>
+        HeatmapBands.FromSavedPalette(store.LoadSettings<HeatmapSettings>("heatmap").Palette);
 
     public static void SaveHeatmapPalette(ResultStore store, HeatmapPalette palette) =>
-        store.SaveSettings("heatmap", new HeatmapSettings { Palette = palette });
+        store.SaveSettings("heatmap", new HeatmapSettings { Palette = palette.ToString() });
 
     public static StoredModel ModelInfo(Document doc) => new()
     {

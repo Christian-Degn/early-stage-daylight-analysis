@@ -16,10 +16,10 @@ public sealed record HeatmapBand(int Index, int FromPercent, int ToPercent, Rgb 
 public enum HeatmapPalette
 {
     Magma,
-    Viridis,
+    RdBu_r,
     Plasma,
     Inferno,
-    Cividis,
+    RdYlBu_r,
 }
 
 /// <summary>Ten 10 % point-DA bands, sampled at the midpoint of each band from Matplotlib.</summary>
@@ -31,9 +31,9 @@ public static class HeatmapBands
             new(6, 5, 26), new(37, 18, 85), new(81, 18, 124), new(120, 34, 129), new(161, 48, 126),
             new(202, 62, 114), new(237, 90, 95), new(252, 137, 97), new(254, 183, 126), new(253, 231, 169),
         ]),
-        [HeatmapPalette.Viridis] = Bands([
-            new(71, 19, 101), new(70, 52, 128), new(59, 82, 139), new(47, 108, 142), new(37, 132, 142),
-            new(30, 156, 137), new(47, 180, 124), new(94, 201, 98), new(155, 217, 60), new(223, 227, 24),
+        [HeatmapPalette.RdBu_r] = Bands([
+            new(18, 73, 132), new(50, 124, 183), new(107, 172, 209), new(177, 213, 231), new(228, 238, 244),
+            new(250, 233, 223), new(248, 191, 164), new(228, 128, 102), new(196, 59, 60), new(138, 11, 37),
         ]),
         [HeatmapPalette.Plasma] = Bands([
             new(42, 5, 147), new(86, 1, 164), new(126, 3, 168), new(161, 27, 155), new(191, 57, 132),
@@ -43,9 +43,9 @@ public static class HeatmapBands
             new(7, 5, 27), new(43, 11, 87), new(87, 16, 110), new(127, 30, 108), new(168, 46, 95),
             new(204, 66, 72), new(234, 99, 42), new(249, 142, 9), new(251, 190, 35), new(241, 239, 117),
         ]),
-        [HeatmapPalette.Cividis] = Bands([
-            new(0, 43, 98), new(36, 60, 110), new(67, 78, 108), new(91, 96, 110), new(114, 114, 116),
-            new(136, 133, 120), new(161, 153, 117), new(188, 174, 108), new(214, 195, 93), new(243, 219, 66),
+        [HeatmapPalette.RdYlBu_r] = Bands([
+            new(58, 84, 164), new(92, 144, 194), new(144, 195, 221), new(197, 230, 240), new(240, 249, 219),
+            new(255, 240, 168), new(253, 199, 120), new(248, 140, 81), new(229, 78, 53), new(189, 23, 38),
         ]),
     };
 
@@ -53,6 +53,15 @@ public static class HeatmapBands
 
     public static IReadOnlyList<HeatmapBand> ForPalette(HeatmapPalette palette) =>
         Palettes.GetValueOrDefault(palette) ?? Palettes[HeatmapPalette.Magma];
+
+    /// <summary>Reads the saved palette name, including choices from the original palette selector.</summary>
+    public static HeatmapPalette FromSavedPalette(string? name) => name switch
+    {
+        "Viridis" => HeatmapPalette.RdBu_r,
+        "Cividis" => HeatmapPalette.RdYlBu_r,
+        _ => Enum.TryParse<HeatmapPalette>(name, ignoreCase: true, out var palette) && Enum.IsDefined(palette)
+            ? palette : HeatmapPalette.Magma,
+    };
 
     private static IReadOnlyList<HeatmapBand> Bands(Rgb[] colors) =>
         Array.AsReadOnly(colors.Select((color, i) => new HeatmapBand(i, i * 10, i * 10 + 10, color)).ToArray());

@@ -96,7 +96,7 @@ try
         timings = result.TimingsSeconds,
         spaces = result.Spaces.Select(s => new { s.Id, s.Name, s.SdaPercent, category = s.Category.ToString(), s.Group, points = s.Points.Count }),
     });
-    Console.Error.WriteLine(Disclaimer.GeneralText);
+    Console.Error.WriteLine(result.Disclaimer);
     return 0;
 }
 catch (Exception ex)

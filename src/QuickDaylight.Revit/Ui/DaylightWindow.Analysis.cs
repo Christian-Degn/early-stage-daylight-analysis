@@ -198,8 +198,11 @@ internal sealed partial class DaylightWindow
         s.Children.Add(Theme.Field("Template", templates, 130));
         var modified = template.Modified(_settings);
         s.Children.Add(Theme.Muted(modified.Count == 0
-            ? template == AnalysisTemplate.EarlyStage ? "Quick design runs." : "Finer runs; to be calibrated against Honeybee/LightStanza on the reference projects."
+            ? template == AnalysisTemplate.EarlyStage ? "Quick design runs." : "Finer runs for daylight documentation."
             : $"Modified from the template: {string.Join(", ", modified)}."));
+        s.Children.Add(Theme.Muted(template == AnalysisTemplate.Documentation && modified.Count == 0
+            ? QuickDaylight.Core.Disclaimer.DocumentationText
+            : QuickDaylight.Core.Disclaimer.Text));
 
         var engine = new ComboBox
         {
@@ -424,7 +427,7 @@ internal sealed partial class DaylightWindow
         }
 
         sb.AppendLine();
-        sb.AppendLine(QuickDaylight.Core.Disclaimer.Text);
+        sb.AppendLine(QuickDaylight.Core.Disclaimer.ForResults(run.Rooms.Select(room => room.IsDocumentation)));
 
         try
         {

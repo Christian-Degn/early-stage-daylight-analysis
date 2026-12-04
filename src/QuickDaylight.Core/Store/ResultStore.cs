@@ -2,6 +2,7 @@ using QuickDaylight.Core.Materials;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using QuickDaylight.Core.Analysis;
 using QuickDaylight.Core.Jobs;
 using QuickDaylight.Core.Output;
@@ -45,6 +46,9 @@ public sealed record StoredRoom
 
     /// <summary>Template the result was made with ("Early stage", "Documentation", or the old preset name).</summary>
     public string Template { get; init; } = "";
+
+    [JsonIgnore]
+    public bool IsDocumentation => Result.IsDocumentation || Disclaimer.IsDocumentationTemplate(Template);
 
     /// <summary><see cref="ModelFingerprint.Building"/> of the model the result was computed on ("" for older results).</summary>
     public string BuildingFingerprint { get; init; } = "";
@@ -113,6 +117,7 @@ public sealed record StoredRun
     /// <summary>A Worker-style result holding the given rooms, with this run's settings (for writing to the model).</summary>
     public RunResult ToRunResult(IEnumerable<StoredRoom> rooms) => new()
     {
+        Disclaimer = Core.Disclaimer.ForResults(rooms.Select(room => room.IsDocumentation)),
         JobName = Name ?? RunId,
         RunId = RunId,
         Started = Started,

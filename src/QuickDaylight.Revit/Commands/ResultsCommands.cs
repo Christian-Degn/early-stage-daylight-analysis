@@ -153,7 +153,7 @@ public sealed class ResultsOverviewCommand : IExternalCommand
         };
         top.Children.Add(lastReport);
 
-        var hint = new TextBlock { Text = "Double-click a row to select and zoom to the Space. " + QuickDaylight.Core.Disclaimer.Text, Foreground = System.Windows.Media.Brushes.Gray, Margin = new Thickness(0, 8, 0, 0) };
+        var hint = new TextBlock { Text = "Double-click a row to select and zoom to the Space.", Foreground = System.Windows.Media.Brushes.Gray, Margin = new Thickness(0, 8, 0, 0) };
         var root = new DockPanel { Margin = new Thickness(12) };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(hint, Dock.Bottom);
@@ -216,7 +216,7 @@ public sealed class ExportCommand : IExternalCommand
     private static readonly string[] Header =
     [
         "Level", "Number", "Name", "Usage", "Area (m²)", "Glass area (m²)", "Glass / floor (%)",
-        "sDA (%)", "Category", "Status", "Preset", "Engine", "Last run",
+        "sDA (%)", "Category", "Status", "Preset", "Engine", "Last run", "Anvendelse",
     ];
 
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
@@ -260,6 +260,7 @@ public sealed class ExportCommand : IExternalCommand
             .Select(s =>
             {
                 var r = PreviousResult.Read(s.Space);
+                var preset = SpaceParameters.GetText(s.Space, ParameterSchema.Preset) ?? "";
                 var area = s.FloorArea > 0 ? Math.Round(s.FloorArea, 2) : (double?)null;
                 return new ReportRow(
                     s.Space.Level?.Name ?? "",
@@ -271,8 +272,11 @@ public sealed class ExportCommand : IExternalCommand
                     r.Sda,
                     r.Category ?? "",
                     SpaceParameters.GetText(s.Space, ParameterSchema.Status) ?? "",
-                    SpaceParameters.GetText(s.Space, ParameterSchema.Preset) ?? "",
-                    SpaceParameters.GetText(s.Space, ParameterSchema.LastRun) ?? "");
+                    preset,
+                    SpaceParameters.GetText(s.Space, ParameterSchema.LastRun) ?? "")
+                {
+                    IsDocumentation = r.Sda is not null && QuickDaylight.Core.Disclaimer.IsDocumentationTemplate(preset),
+                };
             })
             .ToList();
 
@@ -355,9 +359,9 @@ public sealed class ExportCommand : IExternalCommand
                 Path.Combine(folder, $"{name}_dagslys.xlsx"),
                 "Dagslys",
                 Header,
-                data.Rows.Select(r => (IReadOnlyList<object?>)[r.Level, r.Number, r.Name, r.Usage, r.Area, r.GlassArea, r.GlassRatio is { } g ? Math.Round(g, 1) : null, r.Sda, r.Category, r.Status, r.Preset, "", r.LastRun])
-                    .Append([QuickDaylight.Core.Disclaimer.Text]),
-                [10, 10, 28, 12, 10, 14, 15, 9, 16, 10, 9, 8, 22]);
+                data.Rows.Select(r => (IReadOnlyList<object?>)[r.Level, r.Number, r.Name, r.Usage, r.Area, r.GlassArea, r.GlassRatio is { } g ? Math.Round(g, 1) : null, r.Sda, r.Category, r.Status, r.Preset, "", r.LastRun, r.Use])
+                    .Append([data.OutputLabel]),
+                [10, 10, 28, 12, 10, 14, 15, 9, 16, 10, 9, 8, 22, 18]);
         }
         catch (IOException ex)
         {

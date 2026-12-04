@@ -181,6 +181,7 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
 
         var result = new RunResult
         {
+            Disclaimer = Core.Disclaimer.ForJob(resolved, preset),
             JobName = resolved.Name,
             RunId = runId,
             Started = started,

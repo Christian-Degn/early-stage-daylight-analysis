@@ -13,6 +13,7 @@ public sealed record StoredResult
     public int Version { get; init; } = 1;
     public string RunId { get; init; } = "";
     public string Preset { get; init; } = "";
+    public bool IsDocumentation { get; init; }
     public string Engine { get; init; } = "";
     public DateTimeOffset Started { get; init; }
     public string WeatherFile { get; init; } = "";
@@ -48,6 +49,7 @@ public sealed record StoredResult
     {
         RunId = run.RunId,
         Preset = run.Preset,
+        IsDocumentation = run.Disclaimer == Disclaimer.DocumentationText,
         Engine = run.Engine,
         Started = run.Started,
         WeatherFile = run.WeatherFile,

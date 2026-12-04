@@ -2,7 +2,8 @@
 
 Revit 2025+ add-in (code name QuickDaylight) for fast, early-stage daylight analysis (sDA, 300 lux / 50% of hours) using Radiance.
 
-> **Indledende dagslysanalyse – ikke dokumentation.** This tool is for early design checks. It does not replace the verified calculation.
+> The standard **Documentation** template labels results **Dagslysanalyse – dokumentation**. Early stage and
+> modified settings are labeled **Indledende dagslysanalyse – ikke dokumentation**.
 
 - Brief: [docs/BRIEF.md](docs/BRIEF.md)
 - Decisions: [docs/DECISIONS.md](docs/DECISIONS.md)

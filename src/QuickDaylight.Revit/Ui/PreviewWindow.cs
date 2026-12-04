@@ -276,7 +276,7 @@ internal sealed class PreviewWindow
             IsExpanded = false,
             Margin = new Thickness(0, 10, 0, 0),
         });
-        panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance. " + QuickDaylight.Core.Disclaimer.Text, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance.", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
         return panel;
     }
 

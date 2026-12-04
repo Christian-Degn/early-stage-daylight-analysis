@@ -221,7 +221,10 @@ internal sealed partial class DaylightWindow
                     result?.Category ?? "",
                     status,
                     result is null ? "" : TemplateOf(result),
-                    result?.Result.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm") ?? "");
+                    result?.Result.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm") ?? "")
+                {
+                    IsDocumentation = result?.IsDocumentation == true,
+                };
             })
             .ToList();
 
@@ -259,7 +262,8 @@ internal sealed partial class DaylightWindow
         var plan = new PlanView { ZoneNames = _source.ZoneNames, HeatmapPalette = _plan.HeatmapPalette };
         var footer = new TextBlock
         {
-            Text = Disclaimer.Text,
+            Text = Disclaimer.ForResults(data.Rooms
+                .Where(room => _current.ContainsKey(room.Id)).Select(room => _current[room.Id].IsDocumentation)),
             Margin = new Thickness(20, 8, 20, 8),
             FontSize = 14,
             Foreground = Theme.Brush(Theme.DarkSlate),

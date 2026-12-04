@@ -336,6 +336,7 @@ internal sealed class ResultWriter : IExternalEventHandler
     private string BuildSummary(RunResult run, ModelWriteResult written)
     {
         var sb = new StringBuilder();
+        sb.AppendLine(run.Disclaimer);
         sb.AppendLine($"Preset: {run.Preset} ({run.RadianceParameters}, grid {run.GridSpacing} m)   Engine: {run.Engine}   Weather: {run.WeatherFile}");
         sb.AppendLine($"Time: extraction {_extractionSeconds:0.0} s + analysis {run.TimingsSeconds.GetValueOrDefault("total"):0.0} s");
         sb.AppendLine($"Results written to {written.Written} Spaces. Not analysed in scope (results cleared): {written.Cleared}. Tags placed: {written.Tags}. Heatmap regions: {written.Regions}.");

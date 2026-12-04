@@ -31,7 +31,7 @@ public sealed record ResultParameters(
         space.Category.ToString(),
         SpaceStatus.Ok,
         Timestamp(run.Started),
-        run.Preset,
+        run.Disclaimer == Disclaimer.DocumentationText ? AnalysisTemplate.Documentation.Name : run.Preset,
         run.Engine);
 
     /// <summary>

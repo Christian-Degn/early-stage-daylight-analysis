@@ -53,7 +53,7 @@ public sealed class AboutCommand : IExternalCommand
         {
             MainInstruction = ok ? "Early Stage Daylight is installed correctly." : "Early Stage Daylight is missing files.",
             MainContent = sb.ToString(),
-            FooterText = Disclaimer.Text,
+            FooterText = Disclaimer.GeneralText,
         };
         dialog.Show();
         return Result.Succeeded;

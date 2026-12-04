@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-04: Documentation output label
+
+- The user approved the standard Documentation template for daylight documentation. Use the label
+  **Dagslysanalyse – dokumentation** on results produced with those settings. Early stage and modified
+  settings retain the preliminary disclaimer. Mixed reports identify the use on each room row.
+- Preserve the completed Real Bright II comparison. Finish the other Viby Bakke comparisons before
+  producing the validation report. Plot mean, minimum and maximum room-level sDA differences per project.
+
 ## 2026-12-04: Project heatmap palette
 
 - Choose Magma, RdBu_r, Plasma, Inferno or RdYlBu_r under Analysis → Point daylight autonomy. The reversed

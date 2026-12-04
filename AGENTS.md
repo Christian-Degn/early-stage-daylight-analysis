@@ -13,8 +13,10 @@ Read these first:
 
 ## Working rules (from the user)
 
-- English for code, comments and docs. Fixed Danish terms stay Danish: *Bolig*, *Arbejdsrum*, *Dagslys*, and the
-  disclaimer **"Indledende dagslysanalyse – ikke dokumentation"** (`Core.Disclaimer.Text`), which must appear on all output.
+- English for code, comments and docs. Fixed Danish terms stay Danish: *Bolig*, *Arbejdsrum* and *Dagslys*.
+  Label results produced with the standard Documentation settings **"Dagslysanalyse – dokumentation"**.
+  Keep **"Indledende dagslysanalyse – ikke dokumentation"** for Early stage and modified settings. Identify
+  the use per result when an export includes both.
 - Record every decision that is not in the brief in `docs/DECISIONS.md` (date, decision, reason), newest first.
 - At the start of a new phase or larger task, give the user a short plan first.
 - The user prefers **few, large test rounds**: batch changes, deploy once, give **one checklist** of what to test in

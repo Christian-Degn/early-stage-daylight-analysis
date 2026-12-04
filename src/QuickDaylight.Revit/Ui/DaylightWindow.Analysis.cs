@@ -118,16 +118,54 @@ internal sealed partial class DaylightWindow
 
     private static string TemplateOf(StoredRoom r) => r.Template.Length > 0 ? r.Template : r.Result.Preset;
 
-    private static UIElement BandLegend()
+    private UIElement BandLegend()
     {
         var grid = new Grid { Margin = new Thickness(0, 2, 0, 0) };
-        foreach (var band in HeatmapBands.All)
+        var picker = new ComboBox
+        {
+            ItemsSource = Enum.GetValues<HeatmapPalette>(),
+            SelectedItem = _plan.HeatmapPalette,
+        };
+        foreach (var _ in HeatmapBands.All)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition());
-            var cell = new Border { Height = 14, Background = Theme.Brush(WColor.FromRgb(band.Color.R, band.Color.G, band.Color.B)) };
-            Grid.SetColumn(cell, band.Index);
-            grid.Children.Add(cell);
         }
+
+        void ShowBands(HeatmapPalette palette)
+        {
+            grid.Children.Clear();
+            foreach (var band in HeatmapBands.ForPalette(palette))
+            {
+                var cell = new Border
+                {
+                    Height = 14,
+                    Background = Theme.Brush(WColor.FromRgb(band.Color.R, band.Color.G, band.Color.B)),
+                    ToolTip = $"{band.FromPercent}–{band.ToPercent} %",
+                };
+                Grid.SetColumn(cell, band.Index);
+                grid.Children.Add(cell);
+            }
+        }
+
+        ShowBands(_plan.HeatmapPalette);
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is HeatmapPalette palette && palette != _plan.HeatmapPalette)
+            {
+                try
+                {
+                    LocalStore.SaveHeatmapPalette(_store, palette);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    picker.SelectedItem = _plan.HeatmapPalette;
+                    Status($"Heatmap palette could not be saved: {ex.Message}");
+                    return;
+                }
+                _plan.HeatmapPalette = palette;
+                ShowBands(palette);
+            }
+        };
 
         var labels = new DockPanel();
         var left = Theme.Muted("0 %");
@@ -137,6 +175,7 @@ internal sealed partial class DaylightWindow
         labels.Children.Add(left);
         labels.Children.Add(right);
         var stack = new StackPanel();
+        stack.Children.Add(Theme.Field("Palette", picker));
         stack.Children.Add(grid);
         stack.Children.Add(labels);
         return stack;

@@ -246,6 +246,7 @@ internal sealed partial class DaylightWindow
             _extraction.Report.NorthAngleDegrees, images, rows)
         {
             ZoneName = _source.ZoneName,
+            HeatmapPalette = _plan.HeatmapPalette,
             CurrentGlassSchedule = _extraction.Job.GlassSchedule,
         };
         return ExportCommand.WriteReport(name, folder, report, new StringBuilder());
@@ -255,7 +256,7 @@ internal sealed partial class DaylightWindow
     {
         const int width = 1600;
         const int height = 900;
-        var plan = new PlanView { ZoneNames = _source.ZoneNames };
+        var plan = new PlanView { ZoneNames = _source.ZoneNames, HeatmapPalette = _plan.HeatmapPalette };
         var footer = new TextBlock
         {
             Text = Disclaimer.Text,

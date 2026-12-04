@@ -36,6 +36,7 @@ public sealed record ReportData(
     IReadOnlyList<ReportRow> Rows)
 {
     public string ZoneName { get; init; } = "Space";
+    public HeatmapPalette HeatmapPalette { get; init; } = HeatmapPalette.Magma;
     public IReadOnlyList<GlassUse> CurrentGlassSchedule { get; init; } = [];
 }
 
@@ -103,7 +104,7 @@ public static class HtmlReport
         if (d.Images.Count > 0)
         {
             sb.Append("<h2>Plans – point DA</h2><p class=\"bands\">");
-            foreach (var b in HeatmapBands.All)
+            foreach (var b in HeatmapBands.ForPalette(d.HeatmapPalette))
             {
                 var light = (0.299 * b.Color.R) + (0.587 * b.Color.G) + (0.114 * b.Color.B) > 150;
                 sb.Append(CultureInfo.InvariantCulture, $"<span style=\"background:rgb({b.Color.R},{b.Color.G},{b.Color.B});color:{(light ? "#000" : "#fff")}\">{b.FromPercent}–{b.ToPercent} %</span>");

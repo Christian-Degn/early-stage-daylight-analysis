@@ -89,6 +89,7 @@ internal sealed partial class DaylightWindow
         _plan.ZoneNames = source.ZoneNames;
         _extraction = extraction;
         _store = LocalStore.For(_doc);
+        _plan.HeatmapPalette = LocalStore.LoadHeatmapPalette(_store);
         _settings = _store.LoadSettings<AnalysisSettings>("analysis");
         if (_settings.GridSpacing <= 0)
         {

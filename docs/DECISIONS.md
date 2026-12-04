@@ -2,6 +2,13 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-04: Project heatmap palette
+
+- Choose Magma, Viridis, Plasma, Inferno or Cividis under Analysis → Point daylight autonomy. These Matplotlib
+  sequential palettes darken low DA and lighten high DA without changing the ten breakpoints.
+- Save the choice locally per project. The plan, Revit overlay when shown, and exported report plans and
+  legends use the selected palette. Magma is the default for projects without a saved choice.
+
 ## 2026-12-03: Magma heatmap and editable glass swatches
 
 - Use Matplotlib's Magma for the point daylight autonomy heatmap, from dark purple at low DA to pale yellow at

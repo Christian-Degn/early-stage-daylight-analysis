@@ -329,6 +329,7 @@ public sealed class ExportCommand : IExternalCommand
         return WriteReport(name, folder, new ReportData(doc.Title, linkName, DateTimeOffset.Now, runInfo,
             extraction.Report.NorthAngleDegrees, images, rows)
         {
+            HeatmapPalette = LocalStore.LoadHeatmapPalette(LocalStore.For(doc)),
             CurrentGlassSchedule = extraction.Job.GlassSchedule,
         }, log);
     }

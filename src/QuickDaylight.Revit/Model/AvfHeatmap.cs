@@ -70,18 +70,19 @@ internal static class ResultStorage
 /// </summary>
 internal static class AvfHeatmap
 {
-    public const string StyleName = "Dagslys – point DA";
     private const string ResultName = "Point DA";
 
     /// <summary>Creates the display style if missing and assigns it to the views. Must run inside a transaction.</summary>
     public static void PrepareViews(Document doc, IEnumerable<View> views)
     {
+        var palette = LocalStore.LoadHeatmapPalette(LocalStore.For(doc));
+        var styleName = $"Dagslys – point DA ({palette})";
         var style = new FilteredElementCollector(doc).OfClass(typeof(AnalysisDisplayStyle)).Cast<AnalysisDisplayStyle>()
-            .FirstOrDefault(s => s.Name == StyleName);
+            .FirstOrDefault(s => s.Name == styleName);
         if (style is null)
         {
             var surface = new AnalysisDisplayColoredSurfaceSettings { ShowGridLines = false, ShowContourLines = false };
-            var bands = HeatmapBands.All;
+            var bands = HeatmapBands.ForPalette(palette);
             var colors = new AnalysisDisplayColorSettings
             {
                 ColorSettingsType = AnalysisDisplayStyleColorSettingsType.SolidColorRanges,
@@ -98,7 +99,7 @@ internal static class AvfHeatmap
                 ShowDataDescription = false,
                 ShowUnits = true,
             };
-            style = AnalysisDisplayStyle.CreateAnalysisDisplayStyle(doc, StyleName, surface, colors, legend);
+            style = AnalysisDisplayStyle.CreateAnalysisDisplayStyle(doc, styleName, surface, colors, legend);
         }
 
         foreach (var view in views)

@@ -31,8 +31,8 @@ namespace QuickDaylight.Revit.Ui;
 
 /// <summary>
 /// Preview of the analysis model (brief section 6.2): exactly the surfaces sent to Radiance. WPF 3D.
-/// Mouse: left click selects, left drag selects with a rectangle (Ctrl/Shift adds), wheel button rotates,
-/// Shift + wheel button or right button pans, wheel zooms. Esc clears the selection, F fits the view.
+/// Mouse: left click selects, left drag selects with a rectangle (Ctrl/Shift adds), wheel button pans,
+/// Shift + wheel button or right button orbits, wheel zooms. Esc clears the selection, F fits the view.
 /// Modal, so edits run inside the command's API context.
 /// </summary>
 internal sealed class PreviewWindow
@@ -236,7 +236,7 @@ internal sealed class PreviewWindow
         panel.Children.Add(Row(new TextBlock { Text = "Filter: ", VerticalAlignment = VerticalAlignment.Center, Width = 45 }, _filter));
         panel.Children.Add(new TextBlock
         {
-            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear\nWheel button: rotate · Shift+wheel button or right button: pan · Wheel: zoom · F: fit building",
+            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear\nWheel button: pan · Shift+wheel button or right button: orbit · Wheel: zoom · F: fit building",
             Foreground = Brushes.Gray,
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
@@ -930,7 +930,7 @@ internal sealed class PreviewWindow
             _band.Width = Math.Abs(p.X - _mouseDown.X);
             _band.Height = Math.Abs(p.Y - _mouseDown.Y);
         }
-        else if ((e.MiddleButton == MouseButtonState.Pressed && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) || e.RightButton == MouseButtonState.Pressed)
+        else if (e.MiddleButton == MouseButtonState.Pressed && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && e.RightButton != MouseButtonState.Pressed)
         {
             var look = _camera.LookDirection;
             look.Normalize();
@@ -941,7 +941,7 @@ internal sealed class PreviewWindow
             _target += (-right * d.X * scale) + (up * d.Y * scale);
             UpdateCamera();
         }
-        else if (e.MiddleButton == MouseButtonState.Pressed)
+        else if (e.RightButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed)
         {
             var degreesPerPixel = 165 / Math.Min(ViewWidth, ViewHeight);
             _yaw -= d.X * degreesPerPixel;

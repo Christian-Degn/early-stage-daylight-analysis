@@ -80,16 +80,32 @@ internal sealed partial class DaylightWindow
         p.Children.Add(Theme.Section("Run"));
         var name = new TextBox();
         p.Children.Add(Theme.Field("Run name", name, 90, "Optional, e.g. \"Option A – larger windows\". Named runs are kept until deleted."));
-        var level = CurrentLevel;
         var levelRooms = rooms.Count(r => r.Analysable);
         var selectedRooms = selected.Count(r => r.Analysable);
         var runLevel = Theme.Primary($"Run level ({levelRooms})");
         var runSelected = Theme.Secondary($"Run selected ({selectedRooms})");
         runLevel.IsEnabled = _worker is null && levelRooms > 0;
         runSelected.IsEnabled = _worker is null && selectedRooms > 0;
-        runLevel.Click += async (_, _) => await RunAsync(rooms.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text, level?.Name ?? "");
-        runSelected.Click += async (_, _) => await RunAsync(selected.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text, level?.Name ?? "");
+        runLevel.Click += async (_, _) => await RunAsync(rooms.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text);
+        runSelected.Click += async (_, _) => await RunAsync(selected.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text);
         p.Children.Add(Theme.Row(runLevel, runSelected));
+        var chooseFromTable = Theme.Secondary("Select from table…");
+        chooseFromTable.IsEnabled = _worker is null && _extraction.Report.AnalysableCount > 0;
+        chooseFromTable.Click += async (_, _) =>
+        {
+            var levels = LevelOfSpace();
+            var rows = _extraction.Spaces.Where(space => space.Analysable)
+                .OrderBy(space => levels[space.Space.UniqueId]?.ProjectElevation)
+                .ThenBy(space => SpaceParameters.Number(space.Space), StringComparer.OrdinalIgnoreCase)
+                .Select(space => new AnalysisSpaceRow(space.Space.UniqueId, SpaceParameters.Number(space.Space),
+                    SpaceParameters.Name(space.Space), levels[space.Space.UniqueId]?.Name ?? "",
+                    _plan.Selected.Contains(space.Space.UniqueId))).ToList();
+            if (AnalysisSpacePicker.Select(_window, _source.ZoneNames, rows) is { } ids)
+            {
+                await RunAsync(ids, name.Text);
+            }
+        };
+        p.Children.Add(chooseFromTable);
         p.Children.Add(Theme.Muted("The analysis runs in a separate process; the result is kept on this PC and shown in the plan. " +
                                    $"Changes of {RoomChange.NoiseTolerance} points or less count as unchanged (run-to-run noise)."));
         return p;
@@ -286,7 +302,7 @@ internal sealed partial class DaylightWindow
     // ------------------------------------------------------------------ run
 
     /// <summary>Runs the given Spaces (plus the other Spaces of their merge groups) and keeps the result in the store.</summary>
-    private async Task RunAsync(HashSet<string> ids, string? runName, string levelName)
+    private async Task RunAsync(HashSet<string> ids, string? runName)
     {
         if (_worker is not null || ids.Count == 0)
         {
@@ -310,6 +326,9 @@ internal sealed partial class DaylightWindow
         });
         var template = _settings.Label;
         var levelOf = LevelOfSpace();
+        var levels = scope.Select(id => levelOf.GetValueOrDefault(id)).Where(level => level is not null)
+            .DistinctBy(level => level!.UniqueId).ToList();
+        var levelName = levels.Count > 1 ? $"Multiple levels ({levels.Count})" : levels.FirstOrDefault()?.Name ?? "";
         var building = _buildingFingerprint; // the model the run is computed on
         var roomPrints = _roomFingerprints;
 

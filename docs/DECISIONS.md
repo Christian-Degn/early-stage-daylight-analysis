@@ -2,6 +2,15 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-09: Model viewer mouse controls
+
+- Drag with the wheel button to pan. Drag with the right button or Shift + wheel button to orbit.
+
+## 2026-12-09: Run Spaces from a table across levels
+
+- Analysis → Select from table lists analysable Spaces across levels. Filtering keeps checked rows selected.
+  Run selected sends all checked Spaces in one Worker job and stores each result on its original level.
+
 ## 2026-12-04: Documentation output label
 
 - The user approved the standard Documentation template for daylight documentation. Use the label

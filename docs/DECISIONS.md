@@ -2,6 +2,19 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-09: Override glass classification for a linked window panel
+
+- Select a window from the linked ARK model and open Treat as glazing. The dialog reads only that window's
+  original detail and shows the rectangular panel candidates in elevation. Assign a project glass type to
+  one instance or the matching solid across the linked family type. Existing automatic glazing and
+  reflectance settings still apply to the rest of the window.
+- Store the correction in the host project, scoped to the link and stable window/type identities. Use
+  solid bounds in window-local coordinates and solid volume for matching. Flag changed or ambiguous
+  geometry in Model check. An instance correction takes precedence for the same panel.
+- Continue to use the window simplifier's single glass plane. Cut the panel's projected rectangle out
+  of overlapping automatic glazing and out of the opaque frame. Host wall geometry is untouched.
+  Report the corrections and applied window counts in diagnostics, saved runs and the project report.
+
 ## 2026-12-09: Model viewer mouse controls
 
 - Drag with the wheel button to pan. Drag with the right button or Shift + wheel button to orbit.

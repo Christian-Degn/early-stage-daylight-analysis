@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Numerics;
 using QuickDaylight.Core.Geometry;
 using QuickDaylight.Core.Jobs;
@@ -32,7 +33,10 @@ public readonly record struct PlaneFrame(Vector3 Origin, Vector3 U, Vector3 V, V
 public sealed record GlassFace(IReadOnlyList<Vector3> Outline, double Area, Vector3 Normal);
 
 /// <summary>Result of simplifying one glazing element.</summary>
-public sealed record SimplifiedWindow(List<Surface> Surfaces, double GlassArea, double OpeningArea, bool UsedFrameFactor, bool NotRectangular);
+public sealed record SimplifiedWindow(List<Surface> Surfaces, double GlassArea, double OpeningArea, bool UsedFrameFactor, bool NotRectangular)
+{
+    public IReadOnlyDictionary<string, int> ForcedPanelOfSurface { get; init; } = FrozenDictionary<string, int>.Empty;
+}
 
 /// <summary>
 /// Parametric window replacement (brief section 5): the family geometry is replaced by glass pane(s) in the glass
@@ -55,7 +59,8 @@ public static class WindowBuilder
         IReadOnlyList<Vector3> outlinePoints,
         PlaneFrame fallbackFrame,
         string glassMaterial = Br18.DefaultGlass,
-        double frameFactor = DefaultFrameFactor)
+        double frameFactor = DefaultFrameFactor,
+        IReadOnlyList<GlassFace>? forcedPanels = null)
     {
         var vertical = glassFaces.Where(f => f.Area > 1e-4).ToList();
         PlaneFrame frame;
@@ -97,7 +102,7 @@ public static class WindowBuilder
         var opening = points.Count > 0 ? Bounds(points.Select(p => frame.ToLocal(p))) : default;
         var usedFrameFactor = false;
 
-        if (panes.Count == 0)
+        if (panes.Count == 0 && forcedPanels is not { Count: > 0 })
         {
             if (opening.Area <= 0)
             {
@@ -113,6 +118,26 @@ public static class WindowBuilder
         opening = Union([opening, .. panes]);
 
         var surfaces = new List<Surface>();
+        var forcedPieces = new List<Rect>();
+        Dictionary<string, int>? panelOfSurface = null;
+        if (forcedPanels is { Count: > 0 })
+        {
+            panelOfSurface = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var panel = 0; panel < forcedPanels.Count; panel++)
+            {
+                var rect = Bounds(forcedPanels[panel].Outline.Select(p => frame.ToLocal(p)));
+                foreach (var piece in RectOps.Subtract(rect, forcedPieces).Where(r => r.Area > 1e-6).ToList())
+                {
+                    var surfaceName = $"{name}_panel_{panel}_{forcedPieces.Count}";
+                    surfaces.Add(Quad(surfaceName, glassMaterial, frame, piece, planeOffset));
+                    panelOfSurface.Add(surfaceName, panel);
+                    forcedPieces.Add(piece);
+                }
+            }
+
+            panes = panes.SelectMany(pane => RectOps.Subtract(pane, forcedPieces)).Where(r => r.Area > 1e-6).ToList();
+        }
+
         var i = 0;
         foreach (var pane in panes)
         {
@@ -120,7 +145,7 @@ public static class WindowBuilder
         }
 
         i = 0;
-        foreach (var r in RectOps.Subtract(opening, panes))
+        foreach (var r in RectOps.Subtract(opening, forcedPieces.Count == 0 ? panes : [.. panes, .. forcedPieces]))
         {
             if (r.Area > 1e-6)
             {
@@ -128,7 +153,11 @@ public static class WindowBuilder
             }
         }
 
-        return new SimplifiedWindow(surfaces, panes.Sum(p => p.Area), opening.Area, usedFrameFactor, notRectangular);
+        return new SimplifiedWindow(surfaces, panes.Sum(p => p.Area) + forcedPieces.Sum(p => p.Area),
+            opening.Area, usedFrameFactor, notRectangular)
+        {
+            ForcedPanelOfSurface = panelOfSurface ?? (IReadOnlyDictionary<string, int>)FrozenDictionary<string, int>.Empty,
+        };
     }
 
     /// <summary>A closed panel (opaque door) filling the element's extent in the given plane.</summary>

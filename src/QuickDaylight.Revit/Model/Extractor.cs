@@ -65,6 +65,9 @@ internal sealed partial class Extractor
     private readonly Dictionary<long, List<int>> _glassSurfaces = [];
     private readonly Dictionary<long, string> _exteriorSpaceOf = [];
     private readonly OverrideSet _overrides;
+    private readonly ILookup<string, GlazingPanelOverride>? _panelsByFamily;
+    private readonly Dictionary<GlazingPanelOverride, int> _panelUses = [];
+    private readonly HashSet<GlazingPanelOverride> _seenPanels = [];
     private int _invalidOutlines;
     private readonly List<GlazingProbe> _probes = [];
     private readonly Dictionary<long, bool> _isGlassMaterial = [];
@@ -75,6 +78,11 @@ internal sealed partial class Extractor
         _source = source;
         _rules = rules;
         _overrides = source.LoadOverrides();
+        if (source.Link is { } link && _overrides.GlazingPanels.Count > 0)
+        {
+            _panelsByFamily = _overrides.GlazingPanels.Where(rule => rule.LinkId == link.Instance.UniqueId)
+                .ToLookup(rule => rule.FamilyTypeId, StringComparer.Ordinal);
+        }
     }
 
     public static Extraction Run(Document host, LinkedModel link, SimplifierRules? rules = null) =>
@@ -116,6 +124,19 @@ internal sealed partial class Extractor
 
         // Read geometry and assign glazing to zones.
         ExtractGeometry(contextSelection);
+        if (_panelsByFamily is not null)
+        {
+            foreach (var rule in _panelsByFamily.SelectMany(group => group).Where(rule => !_seenPanels.Contains(rule)))
+            {
+                ReportPanelMismatch(rule, null);
+            }
+            foreach (var rule in _overrides.GlazingPanels.Where(rule => rule.LinkId != _source.Link?.Instance.UniqueId
+                && _host.GetElement(rule.LinkId) is not RevitLinkInstance))
+            {
+                ReportPanelMismatch(rule, null);
+            }
+        }
+
         CheckGenericModels();
         AssignGlazing(spaces);
         ResolveGlass(spaces);
@@ -138,6 +159,8 @@ internal sealed partial class Extractor
         {
             Name = _source.IsArk ? _host.Title : $"{_host.Title} – {_source.Name}",
             NorthAngleDegrees = _report.NorthAngleDegrees,
+            GlazingPanelOverrides = _panelsByFamily?.SelectMany(group => group)
+                .Select(rule => _overrides.PanelUse(rule, _panelUses.GetValueOrDefault(rule))).ToList() ?? [],
             Surfaces = _surfaces.Select(SurfaceDefinition.From).ToList(),
             Spaces = spaces.Where(s => s.Analysable).Select(ToSpaceDefinition).ToList(),
         };
@@ -515,7 +538,26 @@ internal sealed partial class Extractor
             return;
         }
 
-        var window = WindowBuilder.Build(name, glass, points, fallback);
+        var forced = key == "OST_Windows" && _panelsByFamily is not null ? FindForcedPanels(fi, geometry) : [];
+        var window = WindowBuilder.Build(name, glass, points, fallback, forcedPanels: forced.Count == 0
+            ? null : forced.Select(panel => panel.Face).ToList());
+        if (forced.Count > 0)
+        {
+            var applied = window.ForcedPanelOfSurface.Values.ToHashSet();
+            for (var i = 0; i < forced.Count; i++)
+            {
+                var rule = forced[i].Rule;
+                if (applied.Contains(i))
+                {
+                    _panelUses[rule] = _panelUses.GetValueOrDefault(rule) + 1;
+                }
+                else
+                {
+                    _report.Add(IssueSeverity.Warning, IssueCode.GlazingPanelOverrideUnmatched,
+                        $"No separate projected area for {rule.PanelLabel} in {rule.FamilyType}. Review the glazing correction.", fi.Id.Value);
+                }
+            }
+        }
         foreach (var s in window.Surfaces)
         {
             if (s.MaterialId == Core.Materials.Br18.DefaultGlass)
@@ -528,7 +570,10 @@ internal sealed partial class Extractor
 
                 list.Add(_surfaces.Count);
                 _surfaces.Add(s);
-                _sources.Add(new SurfaceSource(fi.UniqueId, fi.Id.Value, key, family, glassMaterial ?? "", Core.Materials.Br18.DefaultGlass, true));
+                _sources.Add(new SurfaceSource(fi.UniqueId, fi.Id.Value, key, family, glassMaterial ?? "", Core.Materials.Br18.DefaultGlass, true)
+                {
+                    PanelGlassType = window.ForcedPanelOfSurface.TryGetValue(s.Name, out var panel) ? forced[panel].Rule.GlassTypeId : null,
+                });
             }
             else
             {
@@ -551,12 +596,54 @@ internal sealed partial class Extractor
         }
 
         // Probe from the centre of the glass (or the element) along the glass normal; assigned to Spaces later.
-        var main = glass.Count > 0 ? glass.MaxBy(g => g.Area)! : null;
+        var main = glass.MaxBy(g => g.Area) ?? forced.Select(panel => panel.Face).MaxBy(face => face.Area);
         var centre = main is null
             ? points.Aggregate(Vector3.Zero, (sum, p) => sum + p) / points.Count
             : main.Outline.Aggregate(Vector3.Zero, (sum, p) => sum + p) / main.Outline.Count;
         _probes.Add(new GlazingProbe(fi.Id.Value, label, key, centre, main?.Normal ?? facing, window.GlassArea));
     }
+
+    private List<(GlazingPanelOverride Rule, GlassFace Face)> FindForcedPanels(FamilyInstance window, GeometryElement? geometry)
+    {
+        if (_panelsByFamily is null || !_panelsByFamily.Contains(window.Symbol.UniqueId))
+        {
+            return [];
+        }
+
+        var rules = _panelsByFamily[window.Symbol.UniqueId].Where(rule => rule.MatchesWindow(window.UniqueId))
+            .OrderBy(rule => rule.WindowId is null).ToList();
+        if (rules.Count == 0)
+        {
+            return [];
+        }
+
+        var panels = LinkedWindowPanels.Read(_source, window, geometry);
+        var found = new List<(GlazingPanelOverride, GlassFace)>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rule in rules)
+        {
+            _seenPanels.Add(rule);
+            if (keys.Contains(rule.PanelKey))
+            {
+                continue;
+            }
+
+            if (panels.Match(rule.PanelKey) is not { } panel || _overrides.FindGlassType(rule.GlassTypeId) is null)
+            {
+                ReportPanelMismatch(rule, window.Id.Value);
+                continue;
+            }
+
+            keys.Add(rule.PanelKey);
+            found.Add((rule, panel.Face));
+        }
+
+        return found;
+    }
+
+    private void ReportPanelMismatch(GlazingPanelOverride rule, long? id) =>
+        _report.Add(IssueSeverity.Warning, IssueCode.GlazingPanelOverrideUnmatched,
+            $"Review glazing override for {rule.FamilyType} · {rule.PanelLabel} · {rule.ScopeLabel}. The window, panel or glass type could not be matched uniquely.", id);
 
     public static IReadOnlyList<string> GenericModelTypes(AnalysisSource source) =>
         new FilteredElementCollector(source.Geometry).OfCategory(BuiltInCategory.OST_GenericModel)

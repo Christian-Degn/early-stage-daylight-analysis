@@ -279,6 +279,34 @@ public class WindowBuilderTests
     }
 
     [Fact]
+    public void Forced_panel_replaces_opaque_area_and_overlapping_automatic_glass()
+    {
+        var window = WindowBuilder.Build("w", [Pane(-0.1f, 0.1f, 0.6f)], Opening, Wall,
+            forcedPanels: [Pane(-0.2f, 0.5f, 1.1f)]);
+
+        var correction = Assert.Single(window.ForcedPanelOfSurface);
+        var forced = Assert.Single(window.Surfaces, surface => surface.Name == correction.Key);
+        var natural = Assert.Single(window.Surfaces, surface => surface.Name == "w_glass_0");
+        Assert.Equal(0.72, Area(forced), 3);
+        Assert.Equal(0.48, Area(natural), 3);
+        Assert.Equal(1.20, window.GlassArea, 3);
+        Assert.Equal(window.OpeningArea, window.Surfaces.Sum(Area), 3);
+        Assert.All(forced.Vertices, point => Assert.Equal(-0.1f, point.Y, 3));
+    }
+
+    [Fact]
+    public void An_explicit_panel_without_detected_glass_disables_the_generic_frame_factor()
+    {
+        var window = WindowBuilder.Build("w", [], Opening, Wall,
+            forcedPanels: [Pane(-0.2f, 0.2f, 0.6f), Pane(-0.1f, 0.2f, 0.6f)]);
+
+        Assert.False(window.UsedFrameFactor);
+        Assert.Single(window.ForcedPanelOfSurface);
+        Assert.Equal(0.48, window.GlassArea, 3);
+        Assert.Equal(window.OpeningArea, window.Surfaces.Sum(Area), 3);
+    }
+
+    [Fact]
     public void No_glass_uses_frame_factor()
     {
         var w = WindowBuilder.Build("w", [], Opening, Wall);

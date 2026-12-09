@@ -29,6 +29,7 @@ public enum IssueCode
     OddRoomHeight,
     MergeSuggestion,
     Other,
+    GlazingPanelOverrideUnmatched,
 }
 
 /// <summary>One problem found by Model check. <see cref="ElementId"/> refers to the linked model unless <see cref="InHost"/>.</summary>
@@ -190,6 +191,7 @@ public sealed class ModelCheckReport
         IssueCode.WindowWithoutRoom => "Windows with no Space on either side",
         IssueCode.WindowWithoutGlass => "Windows without glass material (frame factor 0.8 used)",
         IssueCode.WindowNotRectangular => "Windows with non-rectangular glass (simplified to a rectangle)",
+        IssueCode.GlazingPanelOverrideUnmatched => "Glazing panel overrides to review",
         IssueCode.GenericModelLooksLikeWindow => "Generic models that look like windows (not used as windows)",
         IssueCode.OddRoomHeight => "Unusual room heights",
         IssueCode.MergeSuggestion => "Merge suggestions",

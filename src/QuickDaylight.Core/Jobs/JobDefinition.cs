@@ -15,6 +15,7 @@ namespace QuickDaylight.Core.Jobs;
 public sealed record JobDefinition
 {
     public List<GlassUse> GlassSchedule { get; init; } = [];
+    public List<GlazingPanelUse> GlazingPanelOverrides { get; init; } = [];
 
     public string Name { get; init; } = "job";
 

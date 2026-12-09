@@ -10,6 +10,27 @@ public class OverrideTests
     private static SurfaceSource Wall => new("uid-1", 1, "OST_Walls", "Basic Wall: A_Indervaeg-150mm", "Gips hvid", Br18.InteriorWall, false);
 
     [Fact]
+    public void Panel_corrections_keep_their_scope_and_only_override_the_assigned_panel_lt()
+    {
+        var correction = new GlazingPanelOverride("link", "type", "Window", "a", 763, "panel", "Panel", "SKN176");
+        var family = correction with { WindowId = null, GlassTypeId = "Klar" };
+        var settings = new OverrideSet { GlazingPanels = [correction, family] };
+        settings.GlassTypeByElement["a"] = "Klar";
+        var saved = System.Text.Json.JsonSerializer.Serialize(settings, Json.Options);
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<OverrideSet>(saved, Json.Options)!;
+        var (single, all) = (reopened.GlazingPanels[0], reopened.GlazingPanels[1]);
+        var glass = new SurfaceSource("a", 763, "OST_Windows", "Window", "", Br18.DefaultGlass, true);
+
+        Assert.True(single.MatchesWindow("a"));
+        Assert.False(single.MatchesWindow("b"));
+        Assert.True(all.MatchesWindow("b"));
+        Assert.False(single.SameTarget(all));
+        Assert.False(all.SameTarget(all with { LinkId = "another link" }));
+        Assert.Equal((0.73, OverrideLayer.Element), reopened.GlassLt(glass, null));
+        Assert.Equal((0.61, OverrideLayer.Panel), reopened.GlassLt(glass with { PanelGlassType = single.GlassTypeId }, null));
+    }
+
+    [Fact]
     public void Named_assignments_survive_project_type_rename_and_json_roundtrip()
     {
         var glass = new SurfaceSource("window", 1, "OST_Windows", "Win:01", "", "glass", true);

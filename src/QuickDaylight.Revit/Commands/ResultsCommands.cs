@@ -335,6 +335,7 @@ public sealed class ExportCommand : IExternalCommand
         {
             HeatmapPalette = LocalStore.LoadHeatmapPalette(LocalStore.For(doc)),
             CurrentGlassSchedule = extraction.Job.GlassSchedule,
+            CurrentGlazingPanelOverrides = extraction.Job.GlazingPanelOverrides,
         }, log);
     }
 

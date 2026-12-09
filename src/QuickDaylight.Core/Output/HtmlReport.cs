@@ -40,6 +40,7 @@ public sealed record ReportData(
     public string ZoneName { get; init; } = "Space";
     public HeatmapPalette HeatmapPalette { get; init; } = HeatmapPalette.Magma;
     public IReadOnlyList<GlassUse> CurrentGlassSchedule { get; init; } = [];
+    public IReadOnlyList<GlazingPanelUse> CurrentGlazingPanelOverrides { get; init; } = [];
     public string OutputLabel => Disclaimer.ForResults(Rows.Where(row => row.Sda.HasValue).Select(row => row.IsDocumentation));
 }
 
@@ -100,6 +101,18 @@ public static class HtmlReport
             {
                 sb.Append(CultureInfo.InvariantCulture,
                     $"<tr><td>{E(glass.Name)}</td><td class=\"num\">{glass.Lt:0.00}</td><td class=\"num\">{glass.Elements}</td></tr>");
+            }
+
+            sb.Append("</table>");
+        }
+
+        if (d.CurrentGlazingPanelOverrides.Count > 0)
+        {
+            sb.Append("<h2>Glazing panel overrides in the current analysis model</h2><table class=\"results\"><tr><th>Family type</th><th>Panel</th><th>Scope</th><th>Glass type</th><th>LT</th><th>Windows applied</th></tr>");
+            foreach (var panel in d.CurrentGlazingPanelOverrides)
+            {
+                sb.Append(CultureInfo.InvariantCulture,
+                    $"<tr><td>{E(panel.FamilyType)}</td><td>{E(panel.Panel)}</td><td>{E(panel.Scope)}</td><td>{E(panel.GlassType)}</td><td class=\"num\">{N(panel.Lt, "0.00")}</td><td class=\"num\">{panel.Windows}</td></tr>");
             }
 
             sb.Append("</table>");

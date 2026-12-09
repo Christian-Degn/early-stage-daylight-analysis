@@ -13,6 +13,7 @@ public enum OverrideLayer
     FamilyType,
     Element,
     Space,
+    Panel,
 }
 
 /// <summary>Where a surface of the analysis model came from, for click-to-edit and override lookup.</summary>
@@ -27,6 +28,7 @@ public sealed record SurfaceSource(
     bool IsGlass)
 {
     public string? ContextLinkId { get; init; }
+    public string? PanelGlassType { get; init; }
 }
 
 /// <summary>
@@ -40,6 +42,7 @@ public sealed record OverrideSet
     public Dictionary<string, double> FamilyType { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> Element { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> GlassFamilyType { get; init; } = new(StringComparer.Ordinal);
+    public List<GlazingPanelOverride> GlazingPanels { get; init; } = [];
     public List<ProjectGlassType> GlassTypes { get; init; } = [];
     public Dictionary<string, string> GlassTypeByFamily { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> GlassTypeByElement { get; init; } = new(StringComparer.Ordinal);
@@ -50,7 +53,7 @@ public sealed record OverrideSet
     public double? NorthAngleDegrees { get; init; }
 
     public int Count =>
-        SurfaceType.Count + RevitMaterial.Count + FamilyType.Count + Element.Count + GlassFamilyType.Count + GlassElement.Count + GlassTypes.Count + GlassTypeByFamily.Count + GlassTypeByElement.Count + SimplifyFamilyType.Count +
+        SurfaceType.Count + RevitMaterial.Count + FamilyType.Count + Element.Count + GlassFamilyType.Count + GlassElement.Count + GlassTypes.Count + GlazingPanels.Count + GlassTypeByFamily.Count + GlassTypeByElement.Count + SimplifyFamilyType.Count +
         (NorthAngleDegrees is null ? 0 : 1);
 
     /// <summary>Reflectance of an opaque surface: element → family type → Revit material → surface type → BR18 default.</summary>
@@ -98,6 +101,11 @@ public sealed record OverrideSet
     {
         static GlassAssignment Named(ProjectGlassType t, OverrideLayer layer) => new(t.Lt, layer, t.Id, t.Name);
 
+        if (FindGlassType(s.PanelGlassType) is { } panel)
+        {
+            return Named(panel, OverrideLayer.Panel);
+        }
+
         if (GlassTypeByElement.TryGetValue(s.ElementUid, out var elementType) && FindGlassType(elementType) is { } element)
         {
             return Named(element, OverrideLayer.Element);
@@ -122,6 +130,12 @@ public sealed record OverrideSet
         return FindGlassType(spaceGlassType) is { } zone
             ? Named(zone, OverrideLayer.Space)
             : Named(FindGlassType(Glass.Default.Name) ?? ProjectGlassType.Defaults[0], OverrideLayer.Default);
+    }
+
+    public GlazingPanelUse PanelUse(GlazingPanelOverride rule, int windows)
+    {
+        var glass = FindGlassType(rule.GlassTypeId);
+        return new GlazingPanelUse(rule.FamilyType, rule.PanelLabel, rule.ScopeLabel, rule.GlassTypeId, glass?.Name ?? "Missing glass type", glass?.Lt, windows);
     }
 
     public List<GlassUse> GlassSchedule(IReadOnlyList<SurfaceSource> surfaces, IReadOnlyList<string?> spaceIds,

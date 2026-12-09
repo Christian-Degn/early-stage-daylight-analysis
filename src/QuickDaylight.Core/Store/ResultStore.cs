@@ -112,6 +112,7 @@ public sealed record StoredRun
     /// <summary>Template label, e.g. "Early stage (modified: -ab)"; empty for runs from the classic Run command.</summary>
     public string Template { get; init; } = "";
     public List<GlassUse> GlassSchedule { get; init; } = [];
+    public List<GlazingPanelUse> GlazingPanelOverrides { get; init; } = [];
     public required List<StoredRoom> Rooms { get; init; }
 
     /// <summary>A Worker-style result holding the given rooms, with this run's settings (for writing to the model).</summary>
@@ -125,6 +126,7 @@ public sealed record StoredRun
         Preset = Template.Length > 0 ? Template : Preset,
         RadianceParameters = RadianceParameters,
         GlassSchedule = GlassSchedule,
+        GlazingPanelOverrides = GlazingPanelOverrides,
         GridSpacing = GridSpacing,
         WeatherFile = WeatherFile,
         NorthAngleDegrees = 0,

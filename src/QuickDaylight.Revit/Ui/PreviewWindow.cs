@@ -268,6 +268,12 @@ internal sealed class PreviewWindow
         fitSelection.Click += (_, _) => FitSelection();
         fitAll.Click += (_, _) => FitCamera(_sceneBounds);
         panel.Children.Add(Row(reload));
+        if (!_source.IsArk)
+        {
+            var review = Theme.Secondary("Review glazing overrides…");
+            review.Click += (_, _) => ReviewGlazingOverrides();
+            panel.Children.Add(Row(review));
+        }
         panel.Children.Add(Row(fit, fitSelection, fitAll));
         panel.Children.Add(new Expander
         {
@@ -362,6 +368,11 @@ internal sealed class PreviewWindow
         }
 
         sb.AppendLine($"Overrides in this project: {overrides.Count}");
+        var unmatchedPanels = r.Issues.Count(i => i.Code == IssueCode.GlazingPanelOverrideUnmatched);
+        if (unmatchedPanels > 0)
+        {
+            sb.AppendLine($"⚠ {unmatchedPanels} glazing panel override match(es) to review in Model check");
+        }
         sb.AppendLine($"Triangles: {r.Triangles.Total:N0}");
         foreach (var kv in r.Triangles.ByCategory.OrderByDescending(kv => kv.Value))
         {
@@ -1262,12 +1273,22 @@ internal sealed class PreviewWindow
         _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
         _selectionPanel.Children.Add(new TextBlock { Text = "Changes apply at once (pick a value, or type and press Enter).", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap });
 
-        if (glassIdx.Count > 0)
+        if (_source.Link is not null && _selectedElements.Count == 1
+            && sources[0] is { Category: "OST_Windows", ContextLinkId: null } window
+            && overrides.Rule(SimplifierRules.Default, window.Category, window.FamilyType) == SimplifyRule.Glazing)
         {
-            var windows = glassIdx.Select(i => _extraction.Sources[i].ElementUid).Distinct().ToList();
-            var familiesWithGlass = glassIdx.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
+            var panel = Theme.Secondary("Treat as glazing…");
+            panel.Click += (_, _) => TreatPanelAsGlazing(window);
+            _selectionPanel.Children.Add(Row(panel));
+        }
+
+        var automaticGlass = glassIdx.Where(i => _extraction.Sources[i].PanelGlassType is null).ToList();
+        if (automaticGlass.Count > 0)
+        {
+            var windows = automaticGlass.Select(i => _extraction.Sources[i].ElementUid).Distinct().ToList();
+            var familiesWithGlass = automaticGlass.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
             var spaceGlass = _extraction.Spaces.ToDictionary(zone => zone.Space.UniqueId, zone => zone.Settings.Glass);
-            var assigned = glassIdx.Select(i => overrides.ResolveGlass(_extraction.Sources[i],
+            var assigned = automaticGlass.Select(i => overrides.ResolveGlass(_extraction.Sources[i],
                     _extraction.SpaceOfSurface[i] is { } uid ? spaceGlass.GetValueOrDefault(uid) : null).TypeId)
                 .Distinct().ToList();
             _selectionPanel.Children.Add(Header("Glass"));
@@ -1549,12 +1570,66 @@ internal sealed class PreviewWindow
             {
                 Surfaces = surfaces,
                 GlassSchedule = overrides.GlassSchedule(_extraction.Sources, _extraction.SpaceOfSurface, glassOfSpace),
+                GlazingPanelOverrides = _extraction.Job.GlazingPanelOverrides.Select(use =>
+                {
+                    var type = overrides.FindGlassType(use.GlassTypeId);
+                    return use with { GlassType = type?.Name ?? "Missing glass type", Lt = type?.Lt };
+                }).ToList(),
             } };
         BuildScene();
         UpdateInfo();
         ShowSelection();
         Extracted?.Invoke(_extraction);
         RefreshResults();
+    }
+
+    private void TreatPanelAsGlazing(SurfaceSource source)
+    {
+        if (_source.Link is not { } link || _source.Geometry.GetElement(source.ElementUid) is not DB.FamilyInstance window)
+        {
+            return;
+        }
+
+        WindowPanelGeometry geometry;
+        try
+        {
+            var options = new DB.Options { DetailLevel = DB.ViewDetailLevel.Fine, ComputeReferences = false, IncludeNonVisibleObjects = false };
+            geometry = LinkedWindowPanels.Read(_source, window, window.get_Geometry(options));
+        }
+        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
+        {
+            MessageBox.Show(_window, $"The original window geometry could not be read.\n{ex.Message}", "Dagslys");
+            return;
+        }
+
+        var overrides = _source.LoadOverrides();
+        var target = new GlazingPanelOverride(link.Instance.UniqueId, window.Symbol.UniqueId, source.FamilyType,
+            window.UniqueId, window.Id.Value, "", "", "");
+        var glassIndex = _extraction.Sources.FindIndex(item => item.ElementUid == source.ElementUid && item.IsGlass && item.PanelGlassType is null);
+        var spaceId = glassIndex >= 0 ? _extraction.SpaceOfSurface[glassIndex] : null;
+        var spaceGlass = _extraction.Spaces.FirstOrDefault(space => space.Space.UniqueId == spaceId)?.Settings.Glass;
+        var windowType = overrides.ResolveGlass(source with { PanelGlassType = null }, spaceGlass).TypeId;
+        if (GlazingPanelsWindow.Choose(_window, geometry, overrides, target, windowType) is { } rule)
+        {
+            SaveOverrides(o => o with { GlazingPanels = [.. o.GlazingPanels.Where(item => !item.SameTarget(rule)), rule] },
+                "treat window panel as glazing");
+        }
+    }
+
+    private void ReviewGlazingOverrides()
+    {
+        var overrides = _source.LoadOverrides();
+        var rules = overrides.GlazingPanels.Where(rule => rule.LinkId == _source.Link?.Instance.UniqueId
+            || _source.Host.GetElement(rule.LinkId) is not DB.RevitLinkInstance).ToList();
+        if (rules.Count == 0)
+        {
+            MessageBox.Show(_window, "There are no glazing overrides for this link.", "Dagslys");
+        }
+        else if (GlazingPanelsWindow.Remove(_window, rules, overrides) is { } rule)
+        {
+            SaveOverrides(o => o with { GlazingPanels = o.GlazingPanels.Where(item => !item.SameTarget(rule)).ToList() },
+                "remove glazing panel override");
+        }
     }
 
     public Button EditGlassTypesButton()

@@ -251,6 +251,7 @@ internal sealed partial class DaylightWindow
             ZoneName = _source.ZoneName,
             HeatmapPalette = _plan.HeatmapPalette,
             CurrentGlassSchedule = _extraction.Job.GlassSchedule,
+            CurrentGlazingPanelOverrides = _extraction.Job.GlazingPanelOverrides,
         };
         return ExportCommand.WriteReport(name, folder, report, new StringBuilder());
     }

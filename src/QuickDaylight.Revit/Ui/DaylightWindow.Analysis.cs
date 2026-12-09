@@ -367,6 +367,7 @@ internal sealed partial class DaylightWindow
                 Level = levelName,
                 Template = template,
                 GlassSchedule = run.GlassSchedule,
+                GlazingPanelOverrides = run.GlazingPanelOverrides,
                 Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, levelOf.GetValueOrDefault(s.Id)?.Name ?? "") with
                 {
                     Template = template,
@@ -432,6 +433,17 @@ internal sealed partial class DaylightWindow
             foreach (var glass in run.GlassSchedule)
             {
                 sb.AppendLine($"{glass.Name}  LT {glass.Lt:0.00}  ({glass.Elements} element(s))");
+            }
+
+            sb.AppendLine();
+        }
+
+        if (run.GlazingPanelOverrides.Count > 0)
+        {
+            sb.AppendLine("Glazing panel overrides in the analysis model");
+            foreach (var correction in run.GlazingPanelOverrides)
+            {
+                sb.AppendLine($"{correction.Scope} · {correction.FamilyType} · {correction.Panel} · {correction.GlassType} (LT {correction.Lt:0.00}) · {correction.Windows} windows");
             }
 
             sb.AppendLine();

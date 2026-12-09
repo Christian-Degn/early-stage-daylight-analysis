@@ -13,6 +13,7 @@ public sealed record RunResult
     public required DateTimeOffset Started { get; init; }
     public required string Engine { get; init; }
     public List<GlassUse> GlassSchedule { get; init; } = [];
+    public List<GlazingPanelUse> GlazingPanelOverrides { get; init; } = [];
     public string? EngineDetail { get; init; }
     public required string Preset { get; init; }
     public required string RadianceParameters { get; init; }

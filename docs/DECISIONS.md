@@ -2,6 +2,12 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-10: Sort the analysis Space table by room number
+
+- Open Select from table in ascending room-number order across levels. The Number header toggles the
+  direction. Compare numeric parts numerically so 39 precedes 1127 and A2 precedes A10. Preserve
+  filtering and analysis selections when the sort changes.
+
 ## 2026-12-10: Place the daylight sensor grid above the bounded Space floor
 
 - Compare the bounded Room or Space bottom to the actual upward floor faces already read for the

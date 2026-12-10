@@ -95,8 +95,6 @@ internal sealed partial class DaylightWindow
         {
             var levels = LevelOfSpace();
             var rows = _extraction.Spaces.Where(space => space.Analysable)
-                .OrderBy(space => levels[space.Space.UniqueId]?.ProjectElevation)
-                .ThenBy(space => SpaceParameters.Number(space.Space), StringComparer.OrdinalIgnoreCase)
                 .Select(space => new AnalysisSpaceRow(space.Space.UniqueId, SpaceParameters.Number(space.Space),
                     SpaceParameters.Name(space.Space), levels[space.Space.UniqueId]?.Name ?? "",
                     _plan.Selected.Contains(space.Space.UniqueId))).ToList();

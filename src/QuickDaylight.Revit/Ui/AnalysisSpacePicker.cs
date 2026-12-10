@@ -78,10 +78,27 @@ internal static class AnalysisSpacePicker
             Mode = BindingMode.TwoWay,
             UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged,
         });
-        table.Columns.Add(new DataGridTemplateColumn { Header = "Include", Width = 74, CellTemplate = new DataTemplate { VisualTree = checkBox } });
-        AddColumn("Number", nameof(AnalysisSpaceRow.Number), new DataGridLength(94));
+        table.Columns.Add(new DataGridTemplateColumn { Header = "Include", Width = 74, CanUserSort = false, CellTemplate = new DataTemplate { VisualTree = checkBox } });
+        var numberColumn = AddColumn("Number", nameof(AnalysisSpaceRow.Number), new DataGridLength(94));
         AddColumn("Name", nameof(AnalysisSpaceRow.Name), new DataGridLength(1, DataGridLengthUnitType.Star));
         AddColumn("Level", nameof(AnalysisSpaceRow.Level), new DataGridLength(2, DataGridLengthUnitType.Star));
+        SortByNumber(ListSortDirection.Ascending);
+        table.Sorting += (_, args) =>
+        {
+            if (args.Column != numberColumn)
+            {
+                if (view.CustomSort is not null)
+                {
+                    view.CustomSort = null;
+                }
+
+                return;
+            }
+
+            args.Handled = true;
+            SortByNumber(numberColumn.SortDirection == ListSortDirection.Ascending
+                ? ListSortDirection.Descending : ListSortDirection.Ascending);
+        };
 
         var selected = rows.Where(row => row.Included).Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
         var run = Theme.Primary("Run selected");
@@ -141,12 +158,27 @@ internal static class AnalysisSpacePicker
         dialog.Content = layout;
         return dialog.ShowDialog() == true ? selected : null;
 
-        void AddColumn(string heading, string property, DataGridLength width) => table.Columns.Add(new DataGridTextColumn
+        DataGridTextColumn AddColumn(string heading, string property, DataGridLength width)
         {
-            Header = heading,
-            Binding = new Binding(property),
-            Width = width,
-        });
+            var column = new DataGridTextColumn { Header = heading, Binding = new Binding(property), Width = width };
+            table.Columns.Add(column);
+            return column;
+        }
+
+        void SortByNumber(ListSortDirection direction)
+        {
+            view.CustomSort = Comparer<AnalysisSpaceRow>.Create((left, right) =>
+            {
+                var byNumber = CompareNumbers(left.Number, right.Number);
+                return byNumber != 0
+                    ? direction == ListSortDirection.Ascending ? byNumber : -byNumber
+                    : StringComparer.Ordinal.Compare(left.Id, right.Id);
+            });
+            foreach (var column in table.Columns)
+            {
+                column.SortDirection = column == numberColumn ? direction : null;
+            }
+        }
 
         void UpdateStatus()
         {
@@ -154,4 +186,53 @@ internal static class AnalysisSpacePicker
             status.Text = $"{selected.Count} of {rows.Count} selected";
         }
     }
+    /// <summary>Compares digit runs numerically without imposing an integer size limit on room labels.</summary>
+    private static int CompareNumbers(string left, string right)
+    {
+        var i = 0;
+        var j = 0;
+        while (i < left.Length && j < right.Length)
+        {
+            if (char.IsAsciiDigit(left[i]) && char.IsAsciiDigit(right[j]))
+            {
+                var leftStart = i;
+                var rightStart = j;
+                while (i < left.Length && char.IsAsciiDigit(left[i]))
+                {
+                    i++;
+                }
+
+                while (j < right.Length && char.IsAsciiDigit(right[j]))
+                {
+                    j++;
+                }
+
+                var leftDigits = left.AsSpan(leftStart, i - leftStart).TrimStart('0');
+                var rightDigits = right.AsSpan(rightStart, j - rightStart).TrimStart('0');
+                var length = leftDigits.Length.CompareTo(rightDigits.Length);
+                if (length != 0)
+                {
+                    return length;
+                }
+
+                var value = leftDigits.SequenceCompareTo(rightDigits);
+                if (value != 0)
+                {
+                    return value;
+                }
+            }
+            else
+            {
+                var letter = char.ToUpperInvariant(left[i++]).CompareTo(char.ToUpperInvariant(right[j++]));
+                if (letter != 0)
+                {
+                    return letter;
+                }
+            }
+        }
+
+        var remaining = (left.Length - i).CompareTo(right.Length - j);
+        return remaining != 0 ? remaining : StringComparer.OrdinalIgnoreCase.Compare(left, right);
+    }
+
 }

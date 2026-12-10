@@ -628,7 +628,8 @@ internal sealed partial class Extractor
                 continue;
             }
 
-            if (panels.Match(rule.PanelKey) is not { } panel || _overrides.FindGlassType(rule.GlassTypeId) is null)
+            if (panels.Match(rule.PanelKey) is not { } panel
+                || (rule.GlassTypeId is { } glassTypeId && _overrides.FindGlassType(glassTypeId) is null))
             {
                 ReportPanelMismatch(rule, window.Id.Value);
                 continue;

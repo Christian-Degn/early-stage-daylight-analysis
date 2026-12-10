@@ -1570,11 +1570,7 @@ internal sealed class PreviewWindow
             {
                 Surfaces = surfaces,
                 GlassSchedule = overrides.GlassSchedule(_extraction.Sources, _extraction.SpaceOfSurface, glassOfSpace),
-                GlazingPanelOverrides = _extraction.Job.GlazingPanelOverrides.Select(use =>
-                {
-                    var type = overrides.FindGlassType(use.GlassTypeId);
-                    return use with { GlassType = type?.Name ?? "Missing glass type", Lt = type?.Lt };
-                }).ToList(),
+                GlazingPanelOverrides = _extraction.Job.GlazingPanelOverrides.Select(overrides.RefreshPanelUse).ToList(),
             } };
         BuildScene();
         UpdateInfo();
@@ -1604,15 +1600,11 @@ internal sealed class PreviewWindow
 
         var overrides = _source.LoadOverrides();
         var target = new GlazingPanelOverride(link.Instance.UniqueId, window.Symbol.UniqueId, source.FamilyType,
-            window.UniqueId, window.Id.Value, "", "", "");
-        var glassIndex = _extraction.Sources.FindIndex(item => item.ElementUid == source.ElementUid && item.IsGlass && item.PanelGlassType is null);
-        var spaceId = glassIndex >= 0 ? _extraction.SpaceOfSurface[glassIndex] : null;
-        var spaceGlass = _extraction.Spaces.FirstOrDefault(space => space.Space.UniqueId == spaceId)?.Settings.Glass;
-        var windowType = overrides.ResolveGlass(source with { PanelGlassType = null }, spaceGlass).TypeId;
-        if (GlazingPanelsWindow.Choose(_window, geometry, overrides, target, windowType) is { } rule)
+            window.UniqueId, window.Id.Value, "", "", null);
+        if (GlazingPanelsWindow.Choose(_window, geometry, overrides, target) is { Count: > 0 } rules)
         {
-            SaveOverrides(o => o with { GlazingPanels = [.. o.GlazingPanels.Where(item => !item.SameTarget(rule)), rule] },
-                "treat window panel as glazing");
+            SaveOverrides(o => o with { GlazingPanels = [.. o.GlazingPanels.Where(item => !rules.Any(item.SameTarget)), .. rules] },
+                "treat window panels as glazing");
         }
     }
 

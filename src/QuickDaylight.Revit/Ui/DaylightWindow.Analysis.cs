@@ -443,7 +443,8 @@ internal sealed partial class DaylightWindow
             sb.AppendLine("Glazing panel overrides in the analysis model");
             foreach (var correction in run.GlazingPanelOverrides)
             {
-                sb.AppendLine($"{correction.Scope} · {correction.FamilyType} · {correction.Panel} · {correction.GlassType} (LT {correction.Lt:0.00}) · {correction.Windows} windows");
+                var glass = correction.Lt is { } lt ? $"{correction.GlassType} (LT {lt:0.00})" : correction.GlassType;
+                sb.AppendLine($"{correction.Scope} · {correction.FamilyType} · {correction.Panel} · {glass} · {correction.Windows} windows");
             }
 
             sb.AppendLine();

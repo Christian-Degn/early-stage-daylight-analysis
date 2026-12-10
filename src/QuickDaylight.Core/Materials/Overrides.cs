@@ -132,10 +132,18 @@ public sealed record OverrideSet
             : Named(FindGlassType(Glass.Default.Name) ?? ProjectGlassType.Defaults[0], OverrideLayer.Default);
     }
 
-    public GlazingPanelUse PanelUse(GlazingPanelOverride rule, int windows)
+    public GlazingPanelUse PanelUse(GlazingPanelOverride rule, int windows) =>
+        RefreshPanelUse(new GlazingPanelUse(rule.FamilyType, rule.PanelLabel, rule.ScopeLabel, rule.GlassTypeId, "", null, windows));
+
+    public GlazingPanelUse RefreshPanelUse(GlazingPanelUse use)
     {
-        var glass = FindGlassType(rule.GlassTypeId);
-        return new GlazingPanelUse(rule.FamilyType, rule.PanelLabel, rule.ScopeLabel, rule.GlassTypeId, glass?.Name ?? "Missing glass type", glass?.Lt, windows);
+        if (use.GlassTypeId is null)
+        {
+            return use with { GlassType = GlazingPanelOverride.FollowWindowLabel, Lt = null };
+        }
+
+        var glass = FindGlassType(use.GlassTypeId);
+        return use with { GlassType = glass?.Name ?? "Missing glass type", Lt = glass?.Lt };
     }
 
     public List<GlassUse> GlassSchedule(IReadOnlyList<SurfaceSource> surfaces, IReadOnlyList<string?> spaceIds,

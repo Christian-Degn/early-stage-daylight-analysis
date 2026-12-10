@@ -31,6 +31,33 @@ public class OverrideTests
     }
 
     [Fact]
+    public void Following_panels_inherit_each_window_assignment_and_later_edits()
+    {
+        var rule = new GlazingPanelOverride("link", "type", "Window", null, 763, "panel", "Panel", null);
+        var settings = new OverrideSet { GlazingPanels = [rule] };
+        settings.GlassTypeByElement["a"] = "CL-EX61/29";
+        settings.GlassTypeByElement["b"] = "SKN176";
+        var saved = System.Text.Json.JsonSerializer.Serialize(settings, Json.Options);
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<OverrideSet>(saved, Json.Options)!;
+        var active = Assert.Single(reopened.GlazingPanels);
+        var window = new SurfaceSource("a", 763, "OST_Windows", "Window", "", Br18.DefaultGlass, true);
+        var first = window with { PanelGlassType = active.GlassTypeId };
+        var second = first with { ElementUid = "b", ElementId = 764 };
+        var third = first with { ElementUid = "c", ElementId = 765 };
+
+        Assert.Null(active.GlassTypeId);
+        Assert.Equal((0.54, OverrideLayer.Element), reopened.GlassLt(first, null));
+        Assert.Equal((0.61, OverrideLayer.Element), reopened.GlassLt(second, null));
+        Assert.Equal((0.61, OverrideLayer.Space), reopened.GlassLt(third, "SKN176"));
+
+        reopened.GlassElement["b"] = 0.67;
+        reopened.GlassTypeByElement.Remove("b");
+        Assert.Equal((0.67, OverrideLayer.Element), reopened.GlassLt(second, null));
+        Assert.Equal(GlazingPanelOverride.FollowWindowLabel, reopened.PanelUse(active, 3).GlassType);
+        Assert.Null(reopened.PanelUse(active, 3).Lt);
+    }
+
+    [Fact]
     public void Named_assignments_survive_project_type_rename_and_json_roundtrip()
     {
         var glass = new SurfaceSource("window", 1, "OST_Windows", "Win:01", "", "glass", true);

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using QuickDaylight.Core.Materials;
@@ -10,12 +11,17 @@ namespace QuickDaylight.Revit.Ui;
 
 internal static class GlazingPanelsWindow
 {
-    public static GlazingPanelOverride? Choose(Window owner, WindowPanelGeometry geometry, OverrideSet overrides,
-        GlazingPanelOverride target, string? windowType)
+    public static List<GlazingPanelOverride>? Choose(Window owner, WindowPanelGeometry geometry, OverrideSet overrides,
+        GlazingPanelOverride target)
     {
         var dialog = CreateDialog(owner, $"Treat as glazing — window {target.WindowElementId}", 900, 590);
         var rows = geometry.Panels.Select((panel, index) => new PanelRow(index + 1, panel)).ToList();
-        var panels = new ListBox { ItemsSource = rows, DisplayMemberPath = nameof(PanelRow.Label), MinWidth = 290 };
+        var ambiguousKeys = rows.GroupBy(row => row.Panel.Key).Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        var panels = new ListBox
+        {
+            ItemsSource = rows, DisplayMemberPath = nameof(PanelRow.Label), MinWidth = 290, SelectionMode = SelectionMode.Extended,
+        };
         ScrollViewer.SetHorizontalScrollBarVisibility(panels, ScrollBarVisibility.Auto);
         var drawing = new Canvas { Background = Brushes.WhiteSmoke, MinHeight = 210, ClipToBounds = true };
         var body = new DockPanel { Margin = new Thickness(0, 10, 0, 12) };
@@ -23,9 +29,10 @@ internal static class GlazingPanelsWindow
         body.Children.Add(panels);
         body.Children.Add(drawing);
 
-        var types = overrides.GlassCatalog.ToList();
-        var glass = new ComboBox { ItemsSource = types, DisplayMemberPath = nameof(ProjectGlassType.Label), MinWidth = 180 };
-        var scope = new ComboBox { ItemsSource = new[] { "This window only", "Matching panel across this family type" }, SelectedIndex = 0 };
+        var types = new List<GlassChoice> { new(null, GlazingPanelOverride.FollowWindowLabel) };
+        types.AddRange(overrides.GlassCatalog.Select(type => new GlassChoice(type.Id, type.Label)));
+        var glass = new ComboBox { ItemsSource = types, DisplayMemberPath = nameof(GlassChoice.Label), MinWidth = 180, SelectedIndex = 0 };
+        var scope = new ComboBox { ItemsSource = new[] { "This window only", "Matching panels across this family type" }, SelectedIndex = 0 };
         var status = Theme.Muted("");
         status.TextWrapping = TextWrapping.Wrap;
         var apply = Theme.Primary("Apply");
@@ -38,56 +45,65 @@ internal static class GlazingPanelsWindow
         choices.Children.Add(Theme.Field("Glass type", glass, 90));
         choices.Children.Add(status);
         choices.Children.Add(Theme.Row(apply, cancel));
-        var intro = Theme.Muted($"{target.FamilyType}\nSelect a panel in the window elevation or list.");
+        var intro = Theme.Muted($"{target.FamilyType}\nSelect panels in the elevation or list. Ctrl-click to add or remove a panel.");
         intro.TextWrapping = TextWrapping.Wrap;
         dialog.Content = Layout(intro, choices, body);
 
-        GlazingPanelOverride? result = null;
+        List<GlazingPanelOverride>? result = null;
+        string? ScopeWindowId() => scope.SelectedIndex == 0 ? target.WindowId : null;
         apply.Click += (_, _) =>
         {
-            if (panels.SelectedItem is not PanelRow row || glass.SelectedItem is not ProjectGlassType type || geometry.Match(row.Panel.Key) is null)
+            if (!apply.IsEnabled || glass.SelectedItem is not GlassChoice type)
             {
                 return;
             }
 
-            result = target with
+            var windowId = ScopeWindowId();
+            result = panels.SelectedItems.Cast<PanelRow>().OrderBy(row => row.Number).Select(row => target with
             {
-                WindowId = scope.SelectedIndex == 0 ? target.WindowId : null,
+                WindowId = windowId,
                 PanelKey = row.Panel.Key,
                 PanelLabel = $"Panel {row.Number} · {row.Description}",
                 GlassTypeId = type.Id,
-            };
+            }).ToList();
             dialog.DialogResult = true;
         };
-        panels.SelectionChanged += (_, _) =>
+        panels.SelectionChanged += (_, change) =>
         {
-            SetGlassSelection();
+            if (panels.SelectedItems.Count == 1 && change.AddedItems.Count > 0)
+            {
+                SetGlassSelection();
+            }
+
+            UpdateStatus();
             Draw();
         };
         scope.SelectionChanged += (_, _) => SetGlassSelection();
         glass.SelectionChanged += (_, _) => UpdateStatus();
         drawing.SizeChanged += (_, _) => Draw();
-        SetGlassSelection();
+        UpdateStatus();
         return dialog.ShowDialog() == true ? result : null;
 
         void SetGlassSelection()
         {
-            var rule = panels.SelectedItem is PanelRow row
-                ? current.Find(item => item.PanelKey == row.Panel.Key
-                    && (scope.SelectedIndex == 0 ? item.WindowId == target.WindowId : item.WindowId is null))
-                : null;
-            glass.SelectedIndex = types.FindIndex(type => type.Id == (rule?.GlassTypeId ?? windowType));
+            var windowId = ScopeWindowId();
+            var ids = panels.SelectedItems.Cast<PanelRow>().Select(row =>
+                current.Find(item => item.PanelKey == row.Panel.Key && item.WindowId == windowId)?.GlassTypeId)
+                .Distinct().ToList();
+            glass.SelectedIndex = ids.Count == 1 ? types.FindIndex(type => type.Id == ids[0]) : ids.Count == 0 ? 0 : -1;
             UpdateStatus();
         }
 
         void UpdateStatus()
         {
-            var unique = panels.SelectedItem is PanelRow row && geometry.Match(row.Panel.Key) is not null;
-            status.Text = geometry.Panels.Count == 0 ? "This window has no selectable rectangular panel faces."
-                : panels.SelectedItem is null ? "Choose a panel and a glass type."
-                : !unique ? "There are coincident panels with the same geometry. This panel cannot be matched uniquely."
-                : "";
-            apply.IsEnabled = unique && glass.SelectedItem is ProjectGlassType;
+            var count = panels.SelectedItems.Count;
+            var ambiguous = panels.SelectedItems.Cast<PanelRow>().Any(row => ambiguousKeys.Contains(row.Panel.Key));
+            status.Text = rows.Count == 0 ? "This window has no selectable rectangular panel faces."
+                : count == 0 ? "Choose one or more panels."
+                : ambiguous ? "The selection includes coincident panels that cannot be matched uniquely."
+                : glass.SelectedIndex < 0 ? "Choose a glass type for the selected panels."
+                : $"{count} panel(s) selected";
+            apply.IsEnabled = count > 0 && !ambiguous && glass.SelectedItem is GlassChoice;
         }
 
         void Draw()
@@ -102,16 +118,11 @@ internal static class GlazingPanelsWindow
             var scale = Math.Min((drawing.ActualWidth - 30) / opening.Width, (drawing.ActualHeight - 30) / opening.Height);
             var left = (drawing.ActualWidth - opening.Width * scale) / 2;
             var top = (drawing.ActualHeight - opening.Height * scale) / 2;
-            var selected = panels.SelectedItem as PanelRow;
+            var selected = panels.SelectedItems.Cast<PanelRow>().ToHashSet();
             AddShape(opening, Brushes.White, Brushes.DimGray, false);
-            foreach (var row in rows.Where(row => row != selected).OrderByDescending(row => row.Panel.Outline.Area))
+            foreach (var row in rows.OrderByDescending(row => row.Panel.Outline.Area))
             {
-                AddPanel(row, false);
-            }
-
-            if (selected is not null)
-            {
-                AddPanel(selected, true);
+                AddPanel(row, selected.Contains(row));
             }
 
             void AddPanel(PanelRow row, bool active)
@@ -122,7 +133,27 @@ internal static class GlazingPanelsWindow
                 shape.ToolTip = row.Label;
                 shape.MouseLeftButtonDown += (_, _) =>
                 {
-                    panels.SelectedItem = row;
+                    if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+                    {
+                        if (panels.SelectedItems.Contains(row))
+                        {
+                            panels.SelectedItems.Remove(row);
+                        }
+                        else
+                        {
+                            panels.SelectedItems.Add(row);
+                        }
+                    }
+                    else
+                    {
+                        if (panels.SelectedItems.Count > 1)
+                        {
+                            panels.SelectedItems.Clear();
+                        }
+
+                        panels.SelectedItem = row;
+                    }
+
                     panels.ScrollIntoView(row);
                 };
                 if (active)
@@ -183,6 +214,8 @@ internal static class GlazingPanelsWindow
         root.Children.Add(body);
         return root;
     }
+
+    private sealed record GlassChoice(string? Id, string Label);
 
     private sealed record PanelRow(int Number, WindowPanel Panel)
     {

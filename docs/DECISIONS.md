@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-10: Apply glazing corrections to multiple panels and inherit window LT
+
+- Select several panels in the linked-window editor and save the corrections in one operation. Follow
+  window glass type uses the normal LT resolution for each instance, including later changes to its
+  window, family or Space glass assignment. The family scope changes which panels are glazing.
+- Explicit panel glass types from existing projects remain fixed. A correction scoped to one window
+  still takes precedence over a family correction for the same panel.
+
 ## 2026-12-09: Override glass classification for a linked window panel
 
 - Select a window from the linked ARK model and open Treat as glazing. The dialog reads only that window's

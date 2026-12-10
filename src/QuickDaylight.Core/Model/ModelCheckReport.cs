@@ -1,4 +1,5 @@
 using System.Text;
+using QuickDaylight.Core.Analysis;
 
 namespace QuickDaylight.Core.Model;
 
@@ -30,6 +31,7 @@ public enum IssueCode
     MergeSuggestion,
     Other,
     GlazingPanelOverrideUnmatched,
+    SensorFloorFallback,
 }
 
 /// <summary>One problem found by Model check. <see cref="ElementId"/> refers to the linked model unless <see cref="InHost"/>.</summary>
@@ -63,6 +65,9 @@ public sealed class TriangleStats
         ByFamily.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(count);
 }
 
+public sealed record SensorFloorReport(string Space, long ElementId, double SpaceBaseZ, double? BoundedFloorZ,
+    double? PhysicalFloorZ, double SensorFloorZ, SensorFloorSource Source);
+
 public sealed record ContextLinkReport(string LinkId, string Name, int SurfaceCount);
 
 /// <summary>Result of Model check, also written to <c>modelcheck.json</c> by Diagnostics export.</summary>
@@ -86,6 +91,7 @@ public sealed class ModelCheckReport
     public int WindowCount { get; set; }
 
     public List<ModelIssue> Issues { get; } = [];
+    public List<SensorFloorReport> SensorFloors { get; } = [];
 
     public List<MergeSuggestion> MergeSuggestions { get; } = [];
 
@@ -115,6 +121,11 @@ public sealed class ModelCheckReport
 
         sb.AppendLine($"{ZoneName}s: {SpaceCount}   Analysable: {AnalysableCount}   Windows/glazing: {WindowCount}");
         sb.AppendLine($"True north: {NorthText(NorthAngleDegrees)}");
+        if (SensorFloors.Count > 0)
+        {
+            var verified = SensorFloors.Count(floor => floor.Source == SensorFloorSource.VerifiedBoundedFloor);
+            sb.AppendLine($"Daylight sensor floors: {verified} verified, {SensorFloors.Count - verified} fallback");
+        }
         sb.AppendLine($"Analysis model: {Triangles.Total:N0} triangles, extracted in {ExtractionSeconds:0.0} s");
         sb.AppendLine();
 
@@ -191,6 +202,7 @@ public sealed class ModelCheckReport
         IssueCode.WindowWithoutRoom => "Windows with no Space on either side",
         IssueCode.WindowWithoutGlass => "Windows without glass material (frame factor 0.8 used)",
         IssueCode.WindowNotRectangular => "Windows with non-rectangular glass (simplified to a rectangle)",
+        IssueCode.SensorFloorFallback => "Daylight sensor floor elevations to review",
         IssueCode.GlazingPanelOverrideUnmatched => "Glazing panel overrides to review",
         IssueCode.GenericModelLooksLikeWindow => "Generic models that look like windows (not used as windows)",
         IssueCode.OddRoomHeight => "Unusual room heights",

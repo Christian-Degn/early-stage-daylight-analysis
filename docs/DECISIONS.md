@@ -2,6 +2,19 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-10: Place the daylight sensor grid above the bounded Space floor
+
+- Compare the bounded Room or Space bottom to the actual upward floor faces already read for the
+  analysis, using a spatial sample over the sensor footprint. Ignore small edge fragments. A
+  horizontal floor must cover at least 90% of the sampled points. The bounded and physical elevations
+  must agree within 20 mm for the result to be verified.
+- If the checks disagree, prefer a single supported physical floor near the bounded elevation or the
+  Space base. With no supported physical floor, use a single bounded floor, or fall back to the Space
+  base if neither identifies a single floor. Flag every fallback in Model check and export the
+  reference elevations in diagnostics. Retain the original Space base for Revit-related geometry.
+- BF20–27 room 690 uses the upper floor at 22.50 m if verified, placing the 0.50 m grid at 23.00 m.
+  Share one geometry calculator per extraction and reuse the extracted slab faces.
+
 ## 2026-12-10: Apply glazing corrections to multiple panels and inherit window LT
 
 - Select several panels in the linked-window editor and save the corrections in one operation. Follow

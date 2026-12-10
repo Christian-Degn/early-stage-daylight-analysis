@@ -26,6 +26,9 @@ internal sealed record ExtractedSpace(
 {
     public int ExteriorGlazing { get; set; }
 
+    /// <summary>Independently resolved reference elevation for placing the daylight sensors.</summary>
+    public double? SensorFloorZ { get; set; }
+
     /// <summary>Glass area of the exterior glazing (m²).</summary>
     public double GlassArea { get; set; }
 
@@ -140,6 +143,7 @@ internal sealed partial class Extractor
         CheckGenericModels();
         AssignGlazing(spaces);
         ResolveGlass(spaces);
+        ResolveSensorFloors(spaces);
         ExtractContextGeometry(contextSelection);
 
         foreach (var s in spaces.Where(s => s.Enclosed && s.ExteriorGlazing == 0 && !s.UserExcluded))
@@ -321,7 +325,7 @@ internal sealed partial class Extractor
         s.Space.UniqueId,
         s.Label,
         s.Floor!.Vertices.Select(p => new[] { p.X, p.Y }).ToArray(),
-        s.FloorZ,
+        s.SensorFloorZ ?? s.FloorZ,
         s.Settings.Usage,
         s.MergeGroup);
 

@@ -32,6 +32,7 @@ public enum IssueCode
     Other,
     GlazingPanelOverrideUnmatched,
     SensorFloorFallback,
+    SensorFloorGeometryCheck,
 }
 
 /// <summary>One problem found by Model check. <see cref="ElementId"/> refers to the linked model unless <see cref="InHost"/>.</summary>
@@ -66,7 +67,10 @@ public sealed class TriangleStats
 }
 
 public sealed record SensorFloorReport(string Space, long ElementId, double SpaceBaseZ, double? BoundedFloorZ,
-    double? PhysicalFloorZ, double SensorFloorZ, SensorFloorSource Source);
+    double? PhysicalFloorZ, double SensorFloorZ, SensorFloorSource Source)
+{
+    public string? GeometrySource { get; init; }
+}
 
 public sealed record ContextLinkReport(string LinkId, string Name, int SurfaceCount);
 
@@ -124,7 +128,8 @@ public sealed class ModelCheckReport
         if (SensorFloors.Count > 0)
         {
             var verified = SensorFloors.Count(floor => floor.Source == SensorFloorSource.VerifiedBoundedFloor);
-            sb.AppendLine($"Daylight sensor floors: {verified} verified, {SensorFloors.Count - verified} fallback");
+            var fallback = SensorFloors.Count(floor => floor.Source is SensorFloorSource.PhysicalFloorFallback or SensorFloorSource.SpaceBaseFallback);
+            sb.AppendLine($"Daylight sensor floors: {verified} verified, {SensorFloors.Count - verified - fallback} bounded floors to review, {fallback} fallback");
         }
         sb.AppendLine($"Analysis model: {Triangles.Total:N0} triangles, extracted in {ExtractionSeconds:0.0} s");
         sb.AppendLine();
@@ -202,7 +207,8 @@ public sealed class ModelCheckReport
         IssueCode.WindowWithoutRoom => "Windows with no Space on either side",
         IssueCode.WindowWithoutGlass => "Windows without glass material (frame factor 0.8 used)",
         IssueCode.WindowNotRectangular => "Windows with non-rectangular glass (simplified to a rectangle)",
-        IssueCode.SensorFloorFallback => "Daylight sensor floor elevations to review",
+        IssueCode.SensorFloorFallback => "Daylight sensor floor fallbacks",
+        IssueCode.SensorFloorGeometryCheck => "Daylight sensor floor elevations to review",
         IssueCode.GlazingPanelOverrideUnmatched => "Glazing panel overrides to review",
         IssueCode.GenericModelLooksLikeWindow => "Generic models that look like windows (not used as windows)",
         IssueCode.OddRoomHeight => "Unusual room heights",

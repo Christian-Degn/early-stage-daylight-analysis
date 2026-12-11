@@ -25,13 +25,24 @@ public class SensorFloorTests
     }
 
     [Fact]
-    public void Physical_floor_preferred_when_bounded_floor_differs()
+    public void Missing_floor_finish_does_not_replace_the_bounded_floor_with_the_slab()
     {
-        var result = SensorFloorResolver.Resolve(Room, 22.10, [Full(22.10)], [Full(22.50)]);
+        var result = SensorFloorResolver.Resolve(Room, 26.90, [Full(26.90)], [Full(26.68)]);
 
-        Assert.Equal(SensorFloorSource.PhysicalFloorFallback, result.Source);
-        Assert.Equal(22.10, result.BoundedElevation);
-        Assert.Equal(22.50, result.Elevation);
+        Assert.Equal(SensorFloorSource.BoundedFloorMismatch, result.Source);
+        Assert.Equal(26.90, result.BoundedElevation);
+        Assert.Equal(26.68, result.PhysicalElevation);
+        Assert.All(SensorGrid.Create(Room, result.Elevation, 0.50, 0.25).Points,
+            point => Assert.Equal(27.40, point.Z, 3));
+    }
+
+    [Fact]
+    public void Overlapping_bounded_faces_choose_the_bottom()
+    {
+        var result = SensorFloorResolver.Resolve(Room, 26.90, [Full(27.10), Full(26.90)], [Full(26.90)]);
+
+        Assert.Equal(SensorFloorSource.VerifiedBoundedFloor, result.Source);
+        Assert.Equal(26.90, result.Elevation);
     }
 
     [Fact]
@@ -45,7 +56,7 @@ public class SensorFloorTests
     }
 
     [Fact]
-    public void Unverified_bounded_geometry_remains_a_reported_fallback()
+    public void Unverified_bounded_geometry_preserves_the_bounded_elevation()
     {
         var result = SensorFloorResolver.Resolve(Room, 22.10, [Full(22.50)], [Full(25.50)]);
 

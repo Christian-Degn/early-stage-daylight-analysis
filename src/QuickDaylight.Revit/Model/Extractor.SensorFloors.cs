@@ -24,67 +24,82 @@ internal sealed partial class Extractor
         using var calculator = new SpatialElementGeometryCalculator(_host, options);
         foreach (var space in spaces.Where(space => space.Analysable))
         {
-            var bounded = ReadBoundedFloor(calculator, space.Space);
+            var (bounded, geometrySource) = ReadBoundedFloor(calculator, space.Space);
             var result = SensorFloorResolver.Resolve(space.Floor!, space.FloorZ, bounded, physical);
             space.SensorFloorZ = result.Elevation;
             _report.SensorFloors.Add(new SensorFloorReport(space.Label, space.Space.Id.Value, space.FloorZ,
-                result.BoundedElevation, result.PhysicalElevation, result.Elevation, result.Source));
+                result.BoundedElevation, result.PhysicalElevation, result.Elevation, result.Source)
+            {
+                GeometrySource = geometrySource,
+            });
 
             if (result.Source != SensorFloorSource.VerifiedBoundedFloor)
             {
-                var why = result.Source switch
+                var zone = _source.ZoneName;
+                var message = result.Source switch
                 {
-                    SensorFloorSource.PhysicalFloorFallback when result.BoundedElevation is not null =>
-                        "the bounded Space floor and physical floor disagree",
-                    SensorFloorSource.PhysicalFloorFallback => "the bounded Space has no single floor covering the sensor grid",
-                    SensorFloorSource.UnverifiedBoundedFloor => "the physical floor could not be verified over the sensor grid",
-                    _ => "no single bounded or physical floor covers the sensor grid",
+                    SensorFloorSource.BoundedFloorMismatch =>
+                        $"Using bounded {zone} bottom at {result.Elevation:0.000} m. The extracted floor is at {result.PhysicalElevation:0.000} m.",
+                    SensorFloorSource.UnverifiedBoundedFloor =>
+                        $"Using bounded {zone} bottom at {result.Elevation:0.000} m. No single extracted floor could confirm it.",
+                    SensorFloorSource.PhysicalFloorFallback =>
+                        $"Using extracted floor at {result.Elevation:0.000} m. No single bounded {zone} bottom covers the sensor grid.",
+                    _ => $"Using {zone} base at {result.Elevation:0.000} m. Neither geometry source provided a single floor.",
                 };
-                var reference = result.Source switch
-                {
-                    SensorFloorSource.PhysicalFloorFallback => "physical floor",
-                    SensorFloorSource.UnverifiedBoundedFloor => "unverified bounded floor",
-                    _ => "Space base",
-                };
-                _report.Add(IssueSeverity.Warning, IssueCode.SensorFloorFallback,
-                    $"{space.Label}: using {reference} at {result.Elevation:0.000} m because {why}.", space.Space.Id.Value,
+                var issue = result.Source is SensorFloorSource.BoundedFloorMismatch or SensorFloorSource.UnverifiedBoundedFloor
+                    ? IssueCode.SensorFloorGeometryCheck : IssueCode.SensorFloorFallback;
+                _report.Add(IssueSeverity.Warning, issue, $"{space.Label}: {message}", space.Space.Id.Value,
                     space.Label, inHost: true);
             }
         }
     }
 
-    private List<HorizontalFloorFace> ReadBoundedFloor(SpatialElementGeometryCalculator calculator, SpatialElement space)
+    private (List<HorizontalFloorFace> Faces, string? Source) ReadBoundedFloor(
+        SpatialElementGeometryCalculator calculator, SpatialElement space)
     {
+        try
+        {
+            var shell = space switch
+            {
+                Autodesk.Revit.DB.Mechanical.Space mep => mep.ClosedShell,
+                Autodesk.Revit.DB.Architecture.Room room => room.ClosedShell,
+                _ => null,
+            };
+            var floors = ReadBottomFaces(Faces(shell));
+            if (floors.Count > 0)
+            {
+                return (floors, "ClosedShell");
+            }
+        }
+        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
+        {
+            // Some models have no accessible shell. Try Revit's spatial geometry calculator next.
+        }
+
         try
         {
             if (!SpatialElementGeometryCalculator.CanCalculateGeometry(space))
             {
-                return [];
+                return ([], null);
             }
 
             var geometry = calculator.CalculateSpatialElementGeometry(space).GetGeometry();
-            var floors = new List<HorizontalFloorFace>();
-            foreach (Face face in geometry.Faces)
-            {
-                if (face is PlanarFace { FaceNormal.Z: < -0.999 })
-                {
-                    // Revit returns host coordinates for the host Space, including where links bound it.
-                    foreach (var (points, _) in Polygons(face, Autodesk.Revit.DB.Transform.Identity))
-                    {
-                        if (HorizontalFloorFace.From(points) is { } floor)
-                        {
-                            floors.Add(floor);
-                        }
-                    }
-                }
-            }
-
-            return floors;
+            var floors = ReadBottomFaces(geometry.Faces.Cast<Face>());
+            return (floors, floors.Count == 0 ? null : "SpatialElementGeometryCalculator");
         }
         catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
         {
             // Model check reports which fallback elevation was used.
-            return [];
+            return ([], null);
         }
+    }
+
+    private List<HorizontalFloorFace> ReadBottomFaces(IEnumerable<Face> faces)
+    {
+        // Spatial geometry is already in host coordinates, even where linked faces bound it.
+        return faces.OfType<PlanarFace>().Where(face => face.FaceNormal.Z < -0.999)
+            .SelectMany(face => Polygons(face, Autodesk.Revit.DB.Transform.Identity))
+            .Select(polygon => HorizontalFloorFace.From(polygon.Points))
+            .OfType<HorizontalFloorFace>().ToList();
     }
 }

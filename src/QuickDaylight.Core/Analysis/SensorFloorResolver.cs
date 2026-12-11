@@ -34,6 +34,7 @@ public enum SensorFloorSource
     PhysicalFloorFallback,
     UnverifiedBoundedFloor,
     SpaceBaseFallback,
+    BoundedFloorMismatch,
 }
 
 public readonly record struct SensorFloorResolution(
@@ -60,33 +61,34 @@ public static class SensorFloorResolver
         }
 
         var probes = grid.Points.Select(point => new Point2(point.X, point.Y)).ToList();
-        var boundedZ = DominantElevation(probes, bounded.Where(face => face.Overlaps(bounds)));
+        var boundedZ = DominantElevation(probes, bounded.Where(face => face.Overlaps(bounds)), highest: false);
         var reference = boundedZ ?? spaceBase;
         var physicalZ = DominantElevation(probes, physical.Where(face =>
-            face.Elevation >= reference - MaxHeightBelow && face.Elevation <= reference + MaxHeightAbove && face.Overlaps(bounds)));
+            face.Elevation >= reference - MaxHeightBelow && face.Elevation <= reference + MaxHeightAbove && face.Overlaps(bounds)), highest: true);
 
-        if (boundedZ is { } bound && physicalZ is { } floor && Math.Abs(bound - floor) <= Agreement)
+        if (boundedZ is { } bound)
         {
-            return new SensorFloorResolution(bound, bound, floor, SensorFloorSource.VerifiedBoundedFloor);
+            var source = physicalZ switch
+            {
+                null => SensorFloorSource.UnverifiedBoundedFloor,
+                double floor when Math.Abs(bound - floor) <= Agreement => SensorFloorSource.VerifiedBoundedFloor,
+                _ => SensorFloorSource.BoundedFloorMismatch,
+            };
+            return new SensorFloorResolution(bound, bound, physicalZ, source);
         }
 
         if (physicalZ is { } physicalFloor)
         {
-            return new SensorFloorResolution(physicalFloor, boundedZ, physicalFloor, SensorFloorSource.PhysicalFloorFallback);
-        }
-
-        if (boundedZ is { } boundedFloor)
-        {
-            return new SensorFloorResolution(boundedFloor, boundedFloor, null, SensorFloorSource.UnverifiedBoundedFloor);
+            return new SensorFloorResolution(physicalFloor, null, physicalFloor, SensorFloorSource.PhysicalFloorFallback);
         }
 
         return new SensorFloorResolution(spaceBase, null, null, SensorFloorSource.SpaceBaseFallback);
     }
 
-    private static double? DominantElevation(IReadOnlyList<Point2> probes, IEnumerable<HorizontalFloorFace> faces)
+    private static double? DominantElevation(IReadOnlyList<Point2> probes, IEnumerable<HorizontalFloorFace> faces, bool highest)
     {
-        // A top finish over a structural slab is the local floor, so take the highest candidate at each point.
-        var ordered = faces.OrderByDescending(face => face.Elevation).ToList();
+        // Take the bottom of the spatial volume, or the topmost physical floor if inspecting slabs.
+        var ordered = faces.OrderBy(face => highest ? -face.Elevation : face.Elevation).ToList();
         var elevations = probes.Select(point => ordered.Find(face => face.Covers(point)))
             .OfType<HorizontalFloorFace>().Select(face => face.Elevation).Order().ToList();
         if (elevations.Count == 0)

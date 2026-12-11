@@ -2,6 +2,15 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-11: Keep the bounded Space bottom when the extracted floor differs
+
+- Read the bottom of the Revit Room or Space closed shell, trying the spatial geometry calculator
+  when the shell is unavailable. Use the lowest downward-facing floor surface at each probe and
+  require a single elevation over the sensor footprint. Retain the coverage check for small edge faces.
+- Compare the elevation to the extracted floor for diagnostics. Keep the bounded elevation when
+  those heights disagree and flag the discrepancy in Model check. An extracted floor can be the
+  top of structural slab without the finished floor buildup, as in BF20–27 room 739.
+
 ## 2026-12-10: Sort the analysis Space table by room number
 
 - Open Select from table in ascending room-number order across levels. The Number header toggles the

@@ -89,6 +89,7 @@ internal sealed partial class DaylightWindow
         _plan.ZoneNames = source.ZoneNames;
         _extraction = extraction;
         _store = LocalStore.For(_doc);
+        _plan.HeatmapPalette = LocalStore.LoadHeatmapPalette(_store);
         _settings = _store.LoadSettings<AnalysisSettings>("analysis");
         if (_settings.GridSpacing <= 0)
         {
@@ -230,7 +231,7 @@ internal sealed partial class DaylightWindow
 
         // Footer: disclaimer, status and progress.
         var footer = new DockPanel { Background = Theme.Brush(Theme.AntiFlash), Height = 34 };
-        var disclaimer = new TextBlock { Text = Disclaimer.Text, Foreground = Theme.Brush(Theme.Cadet), FontFamily = Theme.Heading, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 20, 0) };
+        var disclaimer = new TextBlock { Text = Disclaimer.GeneralText, Foreground = Theme.Brush(Theme.Cadet), FontFamily = Theme.Heading, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 20, 0) };
         DockPanel.SetDock(disclaimer, Dock.Left);
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _cancel.Padding = new Thickness(10, 1, 10, 1);

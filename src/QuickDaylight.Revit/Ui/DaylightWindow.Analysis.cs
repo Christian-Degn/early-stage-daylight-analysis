@@ -80,16 +80,30 @@ internal sealed partial class DaylightWindow
         p.Children.Add(Theme.Section("Run"));
         var name = new TextBox();
         p.Children.Add(Theme.Field("Run name", name, 90, "Optional, e.g. \"Option A – larger windows\". Named runs are kept until deleted."));
-        var level = CurrentLevel;
         var levelRooms = rooms.Count(r => r.Analysable);
         var selectedRooms = selected.Count(r => r.Analysable);
         var runLevel = Theme.Primary($"Run level ({levelRooms})");
         var runSelected = Theme.Secondary($"Run selected ({selectedRooms})");
         runLevel.IsEnabled = _worker is null && levelRooms > 0;
         runSelected.IsEnabled = _worker is null && selectedRooms > 0;
-        runLevel.Click += async (_, _) => await RunAsync(rooms.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text, level?.Name ?? "");
-        runSelected.Click += async (_, _) => await RunAsync(selected.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text, level?.Name ?? "");
+        runLevel.Click += async (_, _) => await RunAsync(rooms.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text);
+        runSelected.Click += async (_, _) => await RunAsync(selected.Where(r => r.Analysable).Select(r => r.Id).ToHashSet(), name.Text);
         p.Children.Add(Theme.Row(runLevel, runSelected));
+        var chooseFromTable = Theme.Secondary("Select from table…");
+        chooseFromTable.IsEnabled = _worker is null && _extraction.Report.AnalysableCount > 0;
+        chooseFromTable.Click += async (_, _) =>
+        {
+            var levels = LevelOfSpace();
+            var rows = _extraction.Spaces.Where(space => space.Analysable)
+                .Select(space => new AnalysisSpaceRow(space.Space.UniqueId, SpaceParameters.Number(space.Space),
+                    SpaceParameters.Name(space.Space), levels[space.Space.UniqueId]?.Name ?? "",
+                    _plan.Selected.Contains(space.Space.UniqueId))).ToList();
+            if (AnalysisSpacePicker.Select(_window, _source.ZoneNames, rows) is { } ids)
+            {
+                await RunAsync(ids, name.Text);
+            }
+        };
+        p.Children.Add(chooseFromTable);
         p.Children.Add(Theme.Muted("The analysis runs in a separate process; the result is kept on this PC and shown in the plan. " +
                                    $"Changes of {RoomChange.NoiseTolerance} points or less count as unchanged (run-to-run noise)."));
         return p;
@@ -118,16 +132,54 @@ internal sealed partial class DaylightWindow
 
     private static string TemplateOf(StoredRoom r) => r.Template.Length > 0 ? r.Template : r.Result.Preset;
 
-    private static UIElement BandLegend()
+    private UIElement BandLegend()
     {
         var grid = new Grid { Margin = new Thickness(0, 2, 0, 0) };
-        foreach (var band in HeatmapBands.All)
+        var picker = new ComboBox
+        {
+            ItemsSource = Enum.GetValues<HeatmapPalette>(),
+            SelectedItem = _plan.HeatmapPalette,
+        };
+        foreach (var _ in HeatmapBands.All)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition());
-            var cell = new Border { Height = 14, Background = Theme.Brush(WColor.FromRgb(band.Color.R, band.Color.G, band.Color.B)) };
-            Grid.SetColumn(cell, band.Index);
-            grid.Children.Add(cell);
         }
+
+        void ShowBands(HeatmapPalette palette)
+        {
+            grid.Children.Clear();
+            foreach (var band in HeatmapBands.ForPalette(palette))
+            {
+                var cell = new Border
+                {
+                    Height = 14,
+                    Background = Theme.Brush(WColor.FromRgb(band.Color.R, band.Color.G, band.Color.B)),
+                    ToolTip = $"{band.FromPercent}–{band.ToPercent} %",
+                };
+                Grid.SetColumn(cell, band.Index);
+                grid.Children.Add(cell);
+            }
+        }
+
+        ShowBands(_plan.HeatmapPalette);
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is HeatmapPalette palette && palette != _plan.HeatmapPalette)
+            {
+                try
+                {
+                    LocalStore.SaveHeatmapPalette(_store, palette);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    picker.SelectedItem = _plan.HeatmapPalette;
+                    Status($"Heatmap palette could not be saved: {ex.Message}");
+                    return;
+                }
+                _plan.HeatmapPalette = palette;
+                ShowBands(palette);
+            }
+        };
 
         var labels = new DockPanel();
         var left = Theme.Muted("0 %");
@@ -137,6 +189,7 @@ internal sealed partial class DaylightWindow
         labels.Children.Add(left);
         labels.Children.Add(right);
         var stack = new StackPanel();
+        stack.Children.Add(Theme.Field("Palette", picker));
         stack.Children.Add(grid);
         stack.Children.Add(labels);
         return stack;
@@ -159,8 +212,11 @@ internal sealed partial class DaylightWindow
         s.Children.Add(Theme.Field("Template", templates, 130));
         var modified = template.Modified(_settings);
         s.Children.Add(Theme.Muted(modified.Count == 0
-            ? template == AnalysisTemplate.EarlyStage ? "Quick design runs." : "Finer runs; to be calibrated against Honeybee/LightStanza on the reference projects."
+            ? template == AnalysisTemplate.EarlyStage ? "Quick design runs." : "Finer runs for daylight documentation."
             : $"Modified from the template: {string.Join(", ", modified)}."));
+        s.Children.Add(Theme.Muted(template == AnalysisTemplate.Documentation && modified.Count == 0
+            ? QuickDaylight.Core.Disclaimer.DocumentationText
+            : QuickDaylight.Core.Disclaimer.Text));
 
         var engine = new ComboBox
         {
@@ -244,7 +300,7 @@ internal sealed partial class DaylightWindow
     // ------------------------------------------------------------------ run
 
     /// <summary>Runs the given Spaces (plus the other Spaces of their merge groups) and keeps the result in the store.</summary>
-    private async Task RunAsync(HashSet<string> ids, string? runName, string levelName)
+    private async Task RunAsync(HashSet<string> ids, string? runName)
     {
         if (_worker is not null || ids.Count == 0)
         {
@@ -268,6 +324,9 @@ internal sealed partial class DaylightWindow
         });
         var template = _settings.Label;
         var levelOf = LevelOfSpace();
+        var levels = scope.Select(id => levelOf.GetValueOrDefault(id)).Where(level => level is not null)
+            .DistinctBy(level => level!.UniqueId).ToList();
+        var levelName = levels.Count > 1 ? $"Multiple levels ({levels.Count})" : levels.FirstOrDefault()?.Name ?? "";
         var building = _buildingFingerprint; // the model the run is computed on
         var roomPrints = _roomFingerprints;
 
@@ -306,6 +365,7 @@ internal sealed partial class DaylightWindow
                 Level = levelName,
                 Template = template,
                 GlassSchedule = run.GlassSchedule,
+                GlazingPanelOverrides = run.GlazingPanelOverrides,
                 Rooms = run.Spaces.Select(s => StoredRoom.From(s, run, levelOf.GetValueOrDefault(s.Id)?.Name ?? "") with
                 {
                     Template = template,
@@ -376,6 +436,18 @@ internal sealed partial class DaylightWindow
             sb.AppendLine();
         }
 
+        if (run.GlazingPanelOverrides.Count > 0)
+        {
+            sb.AppendLine("Glazing panel overrides in the analysis model");
+            foreach (var correction in run.GlazingPanelOverrides)
+            {
+                var glass = correction.Lt is { } lt ? $"{correction.GlassType} (LT {lt:0.00})" : correction.GlassType;
+                sb.AppendLine($"{correction.Scope} · {correction.FamilyType} · {correction.Panel} · {glass} · {correction.Windows} windows");
+            }
+
+            sb.AppendLine();
+        }
+
         sb.AppendLine($"  {_source.ZoneName,-36} {"sDA",5}  {"Category",-16} {"Usage",-11} Change since its previous run");
         foreach (var r in run.Rooms.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {
@@ -385,7 +457,7 @@ internal sealed partial class DaylightWindow
         }
 
         sb.AppendLine();
-        sb.AppendLine(QuickDaylight.Core.Disclaimer.Text);
+        sb.AppendLine(QuickDaylight.Core.Disclaimer.ForResults(run.Rooms.Select(room => room.IsDocumentation)));
 
         try
         {

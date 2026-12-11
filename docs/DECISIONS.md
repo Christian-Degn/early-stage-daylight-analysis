@@ -2,6 +2,88 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-10: Sort the analysis Space table by room number
+
+- Open Select from table in ascending room-number order across levels. The Number header toggles the
+  direction. Compare numeric parts numerically so 39 precedes 1127 and A2 precedes A10. Preserve
+  filtering and analysis selections when the sort changes.
+
+## 2026-12-10: Place the daylight sensor grid above the bounded Space floor
+
+- Compare the bounded Room or Space bottom to the actual upward floor faces already read for the
+  analysis, using a spatial sample over the sensor footprint. Ignore small edge fragments. A
+  horizontal floor must cover at least 90% of the sampled points. The bounded and physical elevations
+  must agree within 20 mm for the result to be verified.
+- If the checks disagree, prefer a single supported physical floor near the bounded elevation or the
+  Space base. With no supported physical floor, use a single bounded floor, or fall back to the Space
+  base if neither identifies a single floor. Flag every fallback in Model check and export the
+  reference elevations in diagnostics. Retain the original Space base for Revit-related geometry.
+- BF20–27 room 690 uses the upper floor at 22.50 m if verified, placing the 0.50 m grid at 23.00 m.
+  Share one geometry calculator per extraction and reuse the extracted slab faces.
+
+## 2026-12-10: Apply glazing corrections to multiple panels and inherit window LT
+
+- Select several panels in the linked-window editor and save the corrections in one operation. Follow
+  window glass type uses the normal LT resolution for each instance, including later changes to its
+  window, family or Space glass assignment. The family scope changes which panels are glazing.
+- Explicit panel glass types from existing projects remain fixed. A correction scoped to one window
+  still takes precedence over a family correction for the same panel.
+
+## 2026-12-09: Override glass classification for a linked window panel
+
+- Select a window from the linked ARK model and open Treat as glazing. The dialog reads only that window's
+  original detail and shows the rectangular panel candidates in elevation. Assign a project glass type to
+  one instance or the matching solid across the linked family type. Existing automatic glazing and
+  reflectance settings still apply to the rest of the window.
+- Store the correction in the host project, scoped to the link and stable window/type identities. Use
+  solid bounds in window-local coordinates and solid volume for matching. Flag changed or ambiguous
+  geometry in Model check. An instance correction takes precedence for the same panel.
+- Continue to use the window simplifier's single glass plane. Cut the panel's projected rectangle out
+  of overlapping automatic glazing and out of the opaque frame. Host wall geometry is untouched.
+  Report the corrections and applied window counts in diagnostics, saved runs and the project report.
+
+## 2026-12-09: Model viewer mouse controls
+
+- Drag with the wheel button to pan. Drag with the right button or Shift + wheel button to orbit.
+
+## 2026-12-09: Run Spaces from a table across levels
+
+- Analysis → Select from table lists analysable Spaces across levels. Filtering keeps checked rows selected.
+  Run selected sends all checked Spaces in one Worker job and stores each result on its original level.
+
+## 2026-12-04: Documentation output label
+
+- The user approved the standard Documentation template for daylight documentation. Use the label
+  **Dagslysanalyse – dokumentation** on results produced with those settings. Early stage and modified
+  settings retain the preliminary disclaimer. Mixed reports identify the use on each room row.
+- Preserve the completed Real Bright II comparison. Finish the other Viby Bakke comparisons before
+  producing the validation report. Plot mean, minimum and maximum room-level sDA differences per project.
+
+## 2026-12-04: Project heatmap palette
+
+- Choose Magma, RdBu_r, Plasma, Inferno or RdYlBu_r under Analysis → Point daylight autonomy. The reversed
+  Matplotlib palettes place blue at low DA and red at high DA. All palettes use the same ten breakpoints.
+- Load a saved Viridis choice as RdBu_r and a saved Cividis choice as RdYlBu_r.
+- Save the choice locally per project. The plan, Revit overlay when shown, and exported report plans and
+  legends use the selected palette. Magma is the default for projects without a saved choice.
+
+## 2026-12-03: Magma heatmap and editable glass swatches
+
+- Use Matplotlib's Magma for the point daylight autonomy heatmap, from dark purple at low DA to pale yellow at
+  high DA. Point daylight autonomy band limits stay the same.
+- Use a high-contrast palette in the material preview. Click a glass LT legend swatch to choose a palette color
+  or enter a custom hex color. Save colors locally per project, by stable glass type key or by displayed LT for
+  existing numeric overrides. Color preferences affect
+  the preview only. They are separate from assigned LT values, Radiance materials, and analysis results.
+
+## 2026-12-03: Visible radiance for illuminance
+
+- Generate the shared CPU and GPU sky matrix with `gendaymtx -O0` so the RGB-to-lux conversion receives
+  visible radiance. A controlled comparison with the same Honeybee geometry, sensors and settings identified
+  the former total-solar mode (`-O1`) as the main source of the illuminance bias.
+- Bump the sky cache format version and include the illuminance model in building fingerprints. Previous run
+  records remain available as history and their results are outdated until recalculated.
+
 ## 2026-12-03: Generic Model balconies in the primary building
 
 - Generic Model types named like balconies are included as opaque exterior shading by default. Names that

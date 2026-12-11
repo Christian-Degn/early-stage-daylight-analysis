@@ -96,7 +96,7 @@ try
         timings = result.TimingsSeconds,
         spaces = result.Spaces.Select(s => new { s.Id, s.Name, s.SdaPercent, category = s.Category.ToString(), s.Group, points = s.Points.Count }),
     });
-    Console.Error.WriteLine(Disclaimer.Text);
+    Console.Error.WriteLine(result.Disclaimer);
     return 0;
 }
 catch (Exception ex)
@@ -113,7 +113,7 @@ static int Usage(string? error)
     }
 
     Console.Error.WriteLine("Usage: QuickDaylight.Worker --job <job.json> [--preset Live|Verify] [--engine Auto|Cpu|Gpu] [--runs <folder>] [--no-cache] [--keep-scene]");
-    Console.Error.WriteLine(Disclaimer.Text);
+    Console.Error.WriteLine(Disclaimer.GeneralText);
     return 1;
 }
 

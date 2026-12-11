@@ -96,7 +96,7 @@ internal static class ReportWindow
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             TextWrapping = TextWrapping.NoWrap,
         };
-        var footer = new TextBlock { Text = Disclaimer.Text, Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center };
+        var footer = new TextBlock { Text = Disclaimer.GeneralText, Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center };
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         for (var i = 0; i < actions.Length; i++)

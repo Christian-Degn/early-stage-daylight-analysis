@@ -52,7 +52,7 @@ internal sealed class PlanView : FrameworkElement
     private static readonly Pen ContextPen = Freeze(new Pen(Theme.Brush(Theme.DarkSlate), 1.3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
     private static readonly Pen ContextGlassPen = Freeze(new Pen(Theme.Brush(WColor.FromRgb(120, 170, 210)), 1.3));
     private static readonly Pen SelectedOutline = Freeze(new Pen(Theme.Brush(Theme.LightTaupe), 3));
-    // Windows as a plan symbol (dark frame, light glass line), so they stand out from the blue heatmap bands.
+    // Windows as a plan symbol (dark frame, light glass line), so they stand out from the heatmap bands.
     private static readonly Pen WindowPen = Freeze(new Pen(Theme.Brush(Theme.DarkSlate), 4.5) { StartLineCap = PenLineCap.Flat, EndLineCap = PenLineCap.Flat });
     private static readonly Pen WindowGlassPen = Freeze(new Pen(Theme.Brush(WColor.FromRgb(200, 230, 250)), 1.5) { StartLineCap = PenLineCap.Flat, EndLineCap = PenLineCap.Flat });
     private static readonly Pen BandPen = Freeze(new Pen(Theme.Brush(Theme.Cadet), 1) { DashStyle = DashStyles.Dash });
@@ -68,7 +68,9 @@ internal sealed class PlanView : FrameworkElement
 
     /// <summary>Fill of a room whose result is outdated (the model changed after it was computed).</summary>
     public static readonly WColor OutdatedColor = WColor.FromRgb(214, 220, 226);
-    private readonly List<(Brush Brush, Geometry Geometry)> _cells = [];
+    private readonly List<(int Band, Geometry Geometry)> _cells = [];
+    private HeatmapPalette _heatmapPalette = HeatmapPalette.Magma;
+    private Brush[] _heatmapBrushes = HeatmapBrushes(HeatmapPalette.Magma);
     private double _scale = 10;
     private Vector _offset;
     private WPoint _down;
@@ -93,6 +95,24 @@ internal sealed class PlanView : FrameworkElement
     public HashSet<string> Selected { get; } = new(StringComparer.Ordinal);
 
     public PlanMode Mode { get; set; } = PlanMode.Heatmap;
+
+    public HeatmapPalette HeatmapPalette
+    {
+        get => _heatmapPalette;
+        set
+        {
+            if (value == _heatmapPalette)
+            {
+                return;
+            }
+            _heatmapPalette = value;
+            _heatmapBrushes = HeatmapBrushes(value);
+            InvalidateVisual();
+        }
+    }
+
+    private static Brush[] HeatmapBrushes(HeatmapPalette palette) => HeatmapBands.ForPalette(palette)
+        .Select(band => Theme.Brush(WColor.FromRgb(band.Color.R, band.Color.G, band.Color.B))).ToArray();
 
     public string ZoneNames { get; set; } = "Spaces";
 
@@ -209,8 +229,7 @@ internal sealed class PlanView : FrameworkElement
         {
             ctx.Close();
             byBand[band].Freeze();
-            var color = HeatmapBands.All[band].Color;
-            _cells.Add((Theme.Brush(WColor.FromRgb(color.R, color.G, color.B)), byBand[band]));
+            _cells.Add((band, byBand[band]));
         }
     }
 
@@ -246,9 +265,9 @@ internal sealed class PlanView : FrameworkElement
         if (Mode == PlanMode.Heatmap && _cells.Count > 0)
         {
             dc.PushTransform(new MatrixTransform(_scale, 0, 0, _scale, _offset.X, _offset.Y));
-            foreach (var (brush, geometry) in _cells)
+            foreach (var (band, geometry) in _cells)
             {
-                dc.DrawGeometry(brush, null, geometry);
+                dc.DrawGeometry(_heatmapBrushes[band], null, geometry);
             }
 
             dc.Pop();

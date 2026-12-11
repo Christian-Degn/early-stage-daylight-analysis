@@ -302,7 +302,7 @@ internal static class CategoryViews
             : XYZ.Zero;
         var z = view.GenLevel.ProjectElevation;
         var text = TextNote.Create(doc, view.Id, new XYZ(corner.X, corner.Y, z),
-            HeatmapPlacer.Paragraphs($"{Disclaimer.Text}\nsDA category (40 / 60 %) · Preset: {run.Preset} · {run.Started:yyyy-MM-dd}"),
+            HeatmapPlacer.Paragraphs($"{run.Disclaimer}\nsDA category (40 / 60 %) · Preset: {run.Preset} · {run.Started:yyyy-MM-dd}"),
             doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType));
         ElementMarker.Mark(text, ElementMarker.Legend);
 

@@ -172,7 +172,7 @@ public static class HeatmapRegions
 public static class PlanLegend
 {
     public static string Header(RunResult run) =>
-        $"{Disclaimer.Text}\n" +
+        $"{run.Disclaimer}\n" +
         $"Point DA (share of the {run.HourCount} brightest hours ≥ {run.IlluminanceThreshold:0} lux)\n" +
         $"Preset: {run.Preset} · Weather file: {run.WeatherFile} · {run.Started:yyyy-MM-dd} · Engine: {run.Engine}";
 

@@ -31,8 +31,8 @@ namespace QuickDaylight.Revit.Ui;
 
 /// <summary>
 /// Preview of the analysis model (brief section 6.2): exactly the surfaces sent to Radiance. WPF 3D.
-/// Mouse: left click selects, left drag selects with a rectangle (Ctrl/Shift adds), wheel button rotates,
-/// Shift + wheel button or right button pans, wheel zooms. Esc clears the selection, F fits the view.
+/// Mouse: left click selects, left drag selects with a rectangle (Ctrl/Shift adds), wheel button pans,
+/// Shift + wheel button or right button orbits, wheel zooms. Esc clears the selection, F fits the view.
 /// Modal, so edits run inside the command's API context.
 /// </summary>
 internal sealed class PreviewWindow
@@ -47,6 +47,7 @@ internal sealed class PreviewWindow
     }
 
     private static readonly string[] ShowLabels = ["Model", "Model – reflectance", "Model – glass LT", "Spaces – category (boxes)", "Spaces – usage (boxes)"];
+    private const string GlassColorSettings = "preview-glass-colors";
 
     private static readonly (string Label, Func<SurfaceSource, bool> Match)[] Filters =
     [
@@ -87,6 +88,10 @@ internal sealed class PreviewWindow
     private List<Vector3> _centroids = [];
     private PreviewBounds _buildingBounds, _sceneBounds;
     private readonly Dictionary<double, WColor> _materialColors = [];
+    private readonly Dictionary<int, GlassLegendGroup> _glassGroups = [];
+    private readonly Dictionary<string, WColor> _glassColors = new(StringComparer.Ordinal);
+
+    private sealed record GlassLegendGroup(string Key, string Name, double Lt);
     private bool _fitWhenVisible;
     private Point3D _target;
     private double _yaw = -135, _pitch = 35, _distance = 100;
@@ -231,7 +236,7 @@ internal sealed class PreviewWindow
         panel.Children.Add(Row(new TextBlock { Text = "Filter: ", VerticalAlignment = VerticalAlignment.Center, Width = 45 }, _filter));
         panel.Children.Add(new TextBlock
         {
-            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear\nWheel button: rotate · Shift+wheel button or right button: pan · Wheel: zoom · F: fit building",
+            Text = "Click: select · Drag: rectangle · Ctrl/Shift: add · Esc: clear\nWheel button: pan · Shift+wheel button or right button: orbit · Wheel: zoom · F: fit building",
             Foreground = Brushes.Gray,
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
@@ -263,6 +268,12 @@ internal sealed class PreviewWindow
         fitSelection.Click += (_, _) => FitSelection();
         fitAll.Click += (_, _) => FitCamera(_sceneBounds);
         panel.Children.Add(Row(reload));
+        if (!_source.IsArk)
+        {
+            var review = Theme.Secondary("Review glazing overrides…");
+            review.Click += (_, _) => ReviewGlazingOverrides();
+            panel.Children.Add(Row(review));
+        }
         panel.Children.Add(Row(fit, fitSelection, fitAll));
         panel.Children.Add(new Expander
         {
@@ -271,7 +282,7 @@ internal sealed class PreviewWindow
             IsExpanded = false,
             Margin = new Thickness(0, 10, 0, 0),
         });
-        panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance. " + QuickDaylight.Core.Disclaimer.Text, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance.", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
         return panel;
     }
 
@@ -357,6 +368,11 @@ internal sealed class PreviewWindow
         }
 
         sb.AppendLine($"Overrides in this project: {overrides.Count}");
+        var unmatchedPanels = r.Issues.Count(i => i.Code == IssueCode.GlazingPanelOverrideUnmatched);
+        if (unmatchedPanels > 0)
+        {
+            sb.AppendLine($"⚠ {unmatchedPanels} glazing panel override match(es) to review in Model check");
+        }
         sb.AppendLine($"Triangles: {r.Triangles.Total:N0}");
         foreach (var kv in r.Triangles.ByCategory.OrderByDescending(kv => kv.Value))
         {
@@ -398,25 +414,31 @@ internal sealed class PreviewWindow
         var sources = _extraction.Sources;
 
         _materialColors.Clear();
-        if (Mode is ShowMode.Reflectance or ShowMode.GlassLt)
+        _glassGroups.Clear();
+        _glassColors.Clear();
+        if (Mode == ShowMode.GlassLt)
         {
-            var showGlass = Mode == ShowMode.GlassLt;
+            BuildGlassColors();
+        }
+        else if (Mode == ShowMode.Reflectance)
+        {
             var values = Enumerable.Range(0, surfaces.Count)
-                .Where(index => sources[index].IsGlass == showGlass)
-                .Select(index => DisplayValue(Value(index, showGlass) ?? 0))
-                .Distinct().Order();
-            var index = 0;
-            foreach (var value in values)
+                .Where(index => !sources[index].IsGlass)
+                .Select(index => DisplayValue(Value(index, false) ?? 0))
+                .Distinct().Order().ToList();
+            for (var index = 0; index < values.Count; index++)
             {
-                _materialColors.Add(value, MaterialColor(index++));
+                _materialColors.Add(values[index], PreviewColorPicker.DefaultColor(index));
             }
         }
 
-        // One mesh per material; the mode decides colour, ghosting and whether it can be picked.
-        foreach (var byMaterial in Enumerable.Range(0, surfaces.Count).GroupBy(i => surfaces[i].Material))
+        // Glass types with the same Radiance material can have different preview colors.
+        foreach (var byMaterial in Enumerable.Range(0, surfaces.Count)
+            .GroupBy(i => (surfaces[i].Material, GlassKey: _glassGroups.GetValueOrDefault(i)?.Key)))
         {
-            var glass = sources[byMaterial.First()].IsGlass;
-            var value = Value(byMaterial.First(), glass);
+            var first = byMaterial.First();
+            var glass = sources[first].IsGlass;
+            var value = Value(first, glass);
             System.Windows.Media.Media3D.Material material;
             bool pickable;
             switch (Mode)
@@ -434,7 +456,7 @@ internal sealed class PreviewWindow
                     pickable = true;
                     break;
                 case ShowMode.GlassLt when glass:
-                    material = Solid(LegendColor(value ?? 0.7));
+                    material = Solid(_glassColors[_glassGroups[first].Key]);
                     pickable = true;
                     break;
                 case ShowMode.Reflectance:
@@ -604,9 +626,19 @@ internal sealed class PreviewWindow
     {
         _legend.Children.Clear();
         var sources = _extraction.Sources;
-        void Entry(WColor color, string text, Action? select)
+        void Entry(WColor color, string text, Action? select, Action? editColor = null)
         {
-            var swatch = new Border { Width = 18, Height = 14, Background = new SolidColorBrush(color), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 6, 0) };
+            UIElement swatch;
+            if (editColor is null)
+            {
+                swatch = new Border { Width = 18, Height = 14, Background = new SolidColorBrush(color), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 6, 0) };
+            }
+            else
+            {
+                var button = PreviewColorPicker.Swatch(color, $"Change preview color for {text}");
+                button.Click += (_, _) => editColor();
+                swatch = button;
+            }
             var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Width = 260 };
             var row = Row(swatch, label);
             if (select is not null)
@@ -634,26 +666,37 @@ internal sealed class PreviewWindow
             Entry(WColor.FromRgb(200, 200, 200), "Window not counted (interior / no Space)", null);
         }
 
-        if (Mode is ShowMode.Reflectance or ShowMode.GlassLt)
+        if (Mode == ShowMode.GlassLt)
         {
-            var glass = Mode == ShowMode.GlassLt;
+            foreach (var group in _glassGroups.GroupBy(item => item.Value)
+                .OrderBy(item => item.Key.Lt).ThenBy(item => item.Key.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(item => item.Key.Key, StringComparer.Ordinal))
+            {
+                var entry = group.Key;
+                var elements = group.Select(item => sources[item.Key].ElementUid).Distinct().ToList();
+                var color = _glassColors[entry.Key];
+                Entry(color, $"LT {entry.Lt:0.00} ({entry.Name}) – {elements.Count} element(s)",
+                    () => SelectElements(elements, additive: Keyboard.Modifiers.HasFlag(ModifierKeys.Control)),
+                    () => EditGlassColor(entry, color));
+            }
+            Entry(WColor.FromRgb(225, 225, 225), "Other surfaces (ghosted)", null);
+        }
+        else if (Mode == ShowMode.Reflectance)
+        {
             var groups = Enumerable.Range(0, sources.Count)
-                .Where(i => sources[i].IsGlass == glass)
-                .GroupBy(i => DisplayValue(Value(i, glass) ?? 0))
+                .Where(i => !sources[i].IsGlass)
+                .GroupBy(i => DisplayValue(Value(i, false) ?? 0))
                 .OrderBy(g => g.Key);
             foreach (var g in groups)
             {
                 var elements = g.Select(i => sources[i].ElementUid).Distinct().ToList();
-                var names = glass ? _extraction.Job.GlassSchedule.Where(entry => DisplayValue(entry.Lt) == g.Key)
-                    .Select(entry => entry.Name).Distinct().ToList() : [];
-                var label = names.Count == 1 ? $" ({names[0]})" : "";
                 Entry(
                     LegendColor(g.Key),
-                    $"{(glass ? "LT" : "R")} {g.Key:0.00}{label} – {elements.Count} element(s)",
+                    $"R {g.Key:0.00} – {elements.Count} element(s)",
                     () => SelectElements(elements, additive: Keyboard.Modifiers.HasFlag(ModifierKeys.Control)));
             }
 
-            Entry(glass ? WColor.FromRgb(225, 225, 225) : WColor.FromRgb(170, 200, 255), glass ? "Other surfaces (ghosted)" : "Glass (ghosted)", null);
+            Entry(WColor.FromRgb(170, 200, 255), "Glass (ghosted)", null);
         }
         else if (Mode == ShowMode.SpaceCategory)
         {
@@ -700,30 +743,71 @@ internal sealed class PreviewWindow
 
     private static DiffuseMaterial Ghost(WColor c) => new(new SolidColorBrush(c));
 
-    private static readonly WColor[] MaterialPalette =
-    [
-        WColor.FromRgb(0, 102, 187), WColor.FromRgb(221, 88, 16), WColor.FromRgb(143, 58, 158),
-        WColor.FromRgb(0, 132, 112), WColor.FromRgb(190, 49, 80), WColor.FromRgb(160, 113, 0),
-        WColor.FromRgb(70, 63, 151), WColor.FromRgb(84, 132, 27), WColor.FromRgb(0, 129, 158),
-        WColor.FromRgb(174, 85, 145), WColor.FromRgb(112, 69, 37), WColor.FromRgb(213, 147, 12),
-    ];
-
     private static double DisplayValue(double value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
     private WColor LegendColor(double value) =>
         _materialColors.GetValueOrDefault(DisplayValue(value), WColor.FromRgb(120, 120, 120));
 
-    private static WColor MaterialColor(int index)
+    private static WColor WpfColor(Rgb color) => WColor.FromRgb(color.R, color.G, color.B);
+
+    private void BuildGlassColors()
     {
-        var color = MaterialPalette[index % MaterialPalette.Length];
-        if (index < MaterialPalette.Length)
+        var overrides = _source.LoadOverrides();
+        var spaceGlass = _extraction.Spaces.ToDictionary(space => space.Space.UniqueId, space => space.Settings.Glass);
+        var saved = LocalStore.For(_doc).LoadSettings<Dictionary<string, Rgb>>(GlassColorSettings);
+        for (var i = 0; i < _extraction.Sources.Count; i++)
         {
-            return color;
+            var source = _extraction.Sources[i];
+            if (!source.IsGlass)
+            {
+                continue;
+            }
+
+            var glass = overrides.ResolveGlass(source,
+                _extraction.SpaceOfSurface[i] is { } space ? spaceGlass.GetValueOrDefault(space) : null);
+            var lt = DisplayValue(Value(i, true) ?? glass.Lt);
+            var key = glass.TypeId is { } id ? "type:" + id : "lt:" + lt.ToString("0.00", CultureInfo.InvariantCulture);
+            _glassGroups[i] = new GlassLegendGroup(key, glass.Name, lt);
         }
 
-        var amount = Math.Min(0.24 + 0.08 * (index / MaterialPalette.Length - 1), 0.64);
-        return WColor.FromRgb((byte)(color.R + (255 - color.R) * amount),
-            (byte)(color.G + (255 - color.G) * amount), (byte)(color.B + (255 - color.B) * amount));
+        var groups = _glassGroups.Values.Distinct().OrderBy(group => group.Lt)
+            .ThenBy(group => group.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(group => group.Key, StringComparer.Ordinal).ToList();
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var key = groups[i].Key;
+            _glassColors[key] = saved.TryGetValue(key, out var color) ? WpfColor(color) : PreviewColorPicker.DefaultColor(i);
+        }
+    }
+
+    private void EditGlassColor(GlassLegendGroup entry, WColor current)
+    {
+        if (!PreviewColorPicker.Edit(_window, entry.Name, current, out var color))
+        {
+            return;
+        }
+
+        try
+        {
+            var store = LocalStore.For(_doc);
+            var saved = store.LoadSettings<Dictionary<string, Rgb>>(GlassColorSettings);
+            if (color is { } custom)
+            {
+                saved[entry.Key] = custom;
+            }
+            else
+            {
+                saved.Remove(entry.Key);
+            }
+            store.SaveSettings(GlassColorSettings, saved);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(_window, $"Preview color could not be saved: {ex.Message}", "Dagslys");
+            return;
+        }
+
+        BuildScene();
     }
 
     private static WColor CategoryColor(string? category) => category switch
@@ -857,7 +941,7 @@ internal sealed class PreviewWindow
             _band.Width = Math.Abs(p.X - _mouseDown.X);
             _band.Height = Math.Abs(p.Y - _mouseDown.Y);
         }
-        else if ((e.MiddleButton == MouseButtonState.Pressed && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) || e.RightButton == MouseButtonState.Pressed)
+        else if (e.MiddleButton == MouseButtonState.Pressed && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && e.RightButton != MouseButtonState.Pressed)
         {
             var look = _camera.LookDirection;
             look.Normalize();
@@ -868,7 +952,7 @@ internal sealed class PreviewWindow
             _target += (-right * d.X * scale) + (up * d.Y * scale);
             UpdateCamera();
         }
-        else if (e.MiddleButton == MouseButtonState.Pressed)
+        else if (e.RightButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed)
         {
             var degreesPerPixel = 165 / Math.Min(ViewWidth, ViewHeight);
             _yaw -= d.X * degreesPerPixel;
@@ -1189,12 +1273,22 @@ internal sealed class PreviewWindow
         _selectionPanel.Children.Add(new TextBlock { Text = info.ToString().TrimEnd(), TextWrapping = TextWrapping.Wrap });
         _selectionPanel.Children.Add(new TextBlock { Text = "Changes apply at once (pick a value, or type and press Enter).", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap });
 
-        if (glassIdx.Count > 0)
+        if (_source.Link is not null && _selectedElements.Count == 1
+            && sources[0] is { Category: "OST_Windows", ContextLinkId: null } window
+            && overrides.Rule(SimplifierRules.Default, window.Category, window.FamilyType) == SimplifyRule.Glazing)
         {
-            var windows = glassIdx.Select(i => _extraction.Sources[i].ElementUid).Distinct().ToList();
-            var familiesWithGlass = glassIdx.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
+            var panel = Theme.Secondary("Treat as glazing…");
+            panel.Click += (_, _) => TreatPanelAsGlazing(window);
+            _selectionPanel.Children.Add(Row(panel));
+        }
+
+        var automaticGlass = glassIdx.Where(i => _extraction.Sources[i].PanelGlassType is null).ToList();
+        if (automaticGlass.Count > 0)
+        {
+            var windows = automaticGlass.Select(i => _extraction.Sources[i].ElementUid).Distinct().ToList();
+            var familiesWithGlass = automaticGlass.Select(i => _extraction.Sources[i].FamilyType).Where(f => f.Length > 0).Distinct().ToList();
             var spaceGlass = _extraction.Spaces.ToDictionary(zone => zone.Space.UniqueId, zone => zone.Settings.Glass);
-            var assigned = glassIdx.Select(i => overrides.ResolveGlass(_extraction.Sources[i],
+            var assigned = automaticGlass.Select(i => overrides.ResolveGlass(_extraction.Sources[i],
                     _extraction.SpaceOfSurface[i] is { } uid ? spaceGlass.GetValueOrDefault(uid) : null).TypeId)
                 .Distinct().ToList();
             _selectionPanel.Children.Add(Header("Glass"));
@@ -1476,12 +1570,58 @@ internal sealed class PreviewWindow
             {
                 Surfaces = surfaces,
                 GlassSchedule = overrides.GlassSchedule(_extraction.Sources, _extraction.SpaceOfSurface, glassOfSpace),
+                GlazingPanelOverrides = _extraction.Job.GlazingPanelOverrides.Select(overrides.RefreshPanelUse).ToList(),
             } };
         BuildScene();
         UpdateInfo();
         ShowSelection();
         Extracted?.Invoke(_extraction);
         RefreshResults();
+    }
+
+    private void TreatPanelAsGlazing(SurfaceSource source)
+    {
+        if (_source.Link is not { } link || _source.Geometry.GetElement(source.ElementUid) is not DB.FamilyInstance window)
+        {
+            return;
+        }
+
+        WindowPanelGeometry geometry;
+        try
+        {
+            var options = new DB.Options { DetailLevel = DB.ViewDetailLevel.Fine, ComputeReferences = false, IncludeNonVisibleObjects = false };
+            geometry = LinkedWindowPanels.Read(_source, window, window.get_Geometry(options));
+        }
+        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
+        {
+            MessageBox.Show(_window, $"The original window geometry could not be read.\n{ex.Message}", "Dagslys");
+            return;
+        }
+
+        var overrides = _source.LoadOverrides();
+        var target = new GlazingPanelOverride(link.Instance.UniqueId, window.Symbol.UniqueId, source.FamilyType,
+            window.UniqueId, window.Id.Value, "", "", null);
+        if (GlazingPanelsWindow.Choose(_window, geometry, overrides, target) is { Count: > 0 } rules)
+        {
+            SaveOverrides(o => o with { GlazingPanels = [.. o.GlazingPanels.Where(item => !rules.Any(item.SameTarget)), .. rules] },
+                "treat window panels as glazing");
+        }
+    }
+
+    private void ReviewGlazingOverrides()
+    {
+        var overrides = _source.LoadOverrides();
+        var rules = overrides.GlazingPanels.Where(rule => rule.LinkId == _source.Link?.Instance.UniqueId
+            || _source.Host.GetElement(rule.LinkId) is not DB.RevitLinkInstance).ToList();
+        if (rules.Count == 0)
+        {
+            MessageBox.Show(_window, "There are no glazing overrides for this link.", "Dagslys");
+        }
+        else if (GlazingPanelsWindow.Remove(_window, rules, overrides) is { } rule)
+        {
+            SaveOverrides(o => o with { GlazingPanels = o.GlazingPanels.Where(item => !item.SameTarget(rule)).ToList() },
+                "remove glazing panel override");
+        }
     }
 
     public Button EditGlassTypesButton()

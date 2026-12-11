@@ -181,12 +181,14 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
 
         var result = new RunResult
         {
+            Disclaimer = Core.Disclaimer.ForJob(resolved, preset),
             JobName = resolved.Name,
             RunId = runId,
             Started = started,
             Engine = engineName,
             EngineDetail = engineDetail,
             GlassSchedule = resolved.GlassSchedule,
+            GlazingPanelOverrides = resolved.GlazingPanelOverrides,
             Preset = preset.Name,
             RadianceParameters = preset.RadianceParameters,
             GridSpacing = preset.GridSpacing,

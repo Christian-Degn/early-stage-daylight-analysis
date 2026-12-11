@@ -34,7 +34,7 @@ public sealed class SetupCommand : IExternalCommand
                 ? $"Setup finished with {report.Warnings} warning(s)."
                 : report.Created > 0 ? "Setup finished. The project is ready." : "Nothing to do. The project is already set up.",
             MainContent = report.ToString(),
-            FooterText = Disclaimer.Text,
+            FooterText = Disclaimer.GeneralText,
         }.Show();
         return Result.Succeeded;
     }

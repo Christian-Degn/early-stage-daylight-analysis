@@ -17,7 +17,7 @@ public sealed class SkyMatrix
     /// <summary>Luminous efficacy Radiance uses for visible radiation (lm/W).</summary>
     public const float LuminousEfficacy = 179f;
 
-    private const int CacheVersion = 1;
+    private const int CacheVersion = 2;
 
     public SkyMatrix(float[] values, int[] hourIndices, int patches)
     {
@@ -81,7 +81,7 @@ public sealed class SkyMatrix
         string[] args =
         [
             "-m", "1",
-            "-O1",
+            "-O0", // Visible radiance for conversion to lux.
             "-of",
             "-h",
             "-r", northAngleDegrees.ToString("0.###", inv),

@@ -13,12 +13,18 @@ Read these first:
 
 ## Working rules (from the user)
 
-- English for code, comments and docs. Fixed Danish terms stay Danish: *Bolig*, *Arbejdsrum*, *Dagslys*, and the
-  disclaimer **"Indledende dagslysanalyse – ikke dokumentation"** (`Core.Disclaimer.Text`), which must appear on all output.
+- English for code, comments and docs. Fixed Danish terms stay Danish: *Bolig*, *Arbejdsrum* and *Dagslys*.
+  Label results produced with the standard Documentation settings **"Dagslysanalyse – dokumentation"**.
+  Keep **"Indledende dagslysanalyse – ikke dokumentation"** for Early stage and modified settings. Identify
+  the use per result when an export includes both.
 - Record every decision that is not in the brief in `docs/DECISIONS.md` (date, decision, reason), newest first.
 - At the start of a new phase or larger task, give the user a short plan first.
 - The user prefers **few, large test rounds**: batch changes, deploy once, give **one checklist** of what to test in
   Revit and what to expect.
+- **Keep the add-in fast and responsive.** For each feature, consider its effect on opening the add-in and loading
+  the model, normal interaction, and analysis runtime. Measure the affected paths against the previous build on a
+  representative model when practical. Use offline builds and run timings where available, and distinguish them
+  from measurements inside Revit. Flag meaningful slowdowns and discuss faster designs before shipping them.
 - **The agent cannot run Revit.** Put logic in `QuickDaylight.Core` / `QuickDaylight.Radiance` and unit test it; keep
   the Revit layer thin. Check Revit API names against the reference XML before using them:
   `%USERPROFILE%\.nuget\packages\nice3point.revit.api.revitapi\2025.0.2\ref\net8.0\RevitAPI.xml`

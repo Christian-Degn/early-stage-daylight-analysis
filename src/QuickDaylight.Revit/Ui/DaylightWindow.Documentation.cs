@@ -221,7 +221,10 @@ internal sealed partial class DaylightWindow
                     result?.Category ?? "",
                     status,
                     result is null ? "" : TemplateOf(result),
-                    result?.Result.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm") ?? "");
+                    result?.Result.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm") ?? "")
+                {
+                    IsDocumentation = result?.IsDocumentation == true,
+                };
             })
             .ToList();
 
@@ -246,7 +249,9 @@ internal sealed partial class DaylightWindow
             _extraction.Report.NorthAngleDegrees, images, rows)
         {
             ZoneName = _source.ZoneName,
+            HeatmapPalette = _plan.HeatmapPalette,
             CurrentGlassSchedule = _extraction.Job.GlassSchedule,
+            CurrentGlazingPanelOverrides = _extraction.Job.GlazingPanelOverrides,
         };
         return ExportCommand.WriteReport(name, folder, report, new StringBuilder());
     }
@@ -255,10 +260,11 @@ internal sealed partial class DaylightWindow
     {
         const int width = 1600;
         const int height = 900;
-        var plan = new PlanView { ZoneNames = _source.ZoneNames };
+        var plan = new PlanView { ZoneNames = _source.ZoneNames, HeatmapPalette = _plan.HeatmapPalette };
         var footer = new TextBlock
         {
-            Text = Disclaimer.Text,
+            Text = Disclaimer.ForResults(data.Rooms
+                .Where(room => _current.ContainsKey(room.Id)).Select(room => _current[room.Id].IsDocumentation)),
             Margin = new Thickness(20, 8, 20, 8),
             FontSize = 14,
             Foreground = Theme.Brush(Theme.DarkSlate),

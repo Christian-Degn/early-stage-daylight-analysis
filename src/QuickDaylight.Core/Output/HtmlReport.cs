@@ -23,6 +23,8 @@ public sealed record ReportRow(
     string LastRun)
 {
     public double? GlassRatio => Area is > 0 && GlassArea is > 0 ? 100 * GlassArea / Area : null;
+    public bool IsDocumentation { get; init; }
+    public string Use => Sda is null ? "" : IsDocumentation ? "Dokumentation" : "Indledende";
 }
 
 /// <summary>Everything the study report shows.</summary>
@@ -36,7 +38,10 @@ public sealed record ReportData(
     IReadOnlyList<ReportRow> Rows)
 {
     public string ZoneName { get; init; } = "Space";
+    public HeatmapPalette HeatmapPalette { get; init; } = HeatmapPalette.Magma;
     public IReadOnlyList<GlassUse> CurrentGlassSchedule { get; init; } = [];
+    public IReadOnlyList<GlazingPanelUse> CurrentGlazingPanelOverrides { get; init; } = [];
+    public string OutputLabel => Disclaimer.ForResults(Rows.Where(row => row.Sda.HasValue).Select(row => row.IsDocumentation));
 }
 
 /// <summary>
@@ -50,6 +55,7 @@ public static class HtmlReport
         static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
         static string N(double? v, string format) => v is { } x ? x.ToString(format, CultureInfo.InvariantCulture) : "";
         var counts = d.Rows.GroupBy(r => r.Category).ToDictionary(g => g.Key, g => g.Count());
+        var outputLabel = d.OutputLabel;
 
         var sb = new StringBuilder();
         sb.Append("<!doctype html><html lang=\"da\"><head><meta charset=\"utf-8\">");
@@ -71,7 +77,7 @@ public static class HtmlReport
             </style></head><body>
             """);
         sb.Append(CultureInfo.InvariantCulture, $"<h1>Dagslysanalyse – {E(d.Project)}</h1>");
-        sb.Append(CultureInfo.InvariantCulture, $"<div class=\"disclaimer\">{E(Disclaimer.Text)}</div>");
+        sb.Append(CultureInfo.InvariantCulture, $"<div class=\"disclaimer\">{E(outputLabel)}</div>");
         sb.Append("<table class=\"meta\">");
         sb.Append(CultureInfo.InvariantCulture, $"<tr><td>Date</td><td>{d.Created:yyyy-MM-dd HH:mm}</td></tr>");
         sb.Append(CultureInfo.InvariantCulture, $"<tr><td>{(d.ZoneName == "Room" ? "Open model" : "Linked model")}</td><td>{E(d.LinkedModel)}</td></tr>");
@@ -100,10 +106,22 @@ public static class HtmlReport
             sb.Append("</table>");
         }
 
+        if (d.CurrentGlazingPanelOverrides.Count > 0)
+        {
+            sb.Append("<h2>Glazing panel overrides in the current analysis model</h2><table class=\"results\"><tr><th>Family type</th><th>Panel</th><th>Scope</th><th>Glass type</th><th>LT</th><th>Windows applied</th></tr>");
+            foreach (var panel in d.CurrentGlazingPanelOverrides)
+            {
+                sb.Append(CultureInfo.InvariantCulture,
+                    $"<tr><td>{E(panel.FamilyType)}</td><td>{E(panel.Panel)}</td><td>{E(panel.Scope)}</td><td>{E(panel.GlassType)}</td><td class=\"num\">{N(panel.Lt, "0.00")}</td><td class=\"num\">{panel.Windows}</td></tr>");
+            }
+
+            sb.Append("</table>");
+        }
+
         if (d.Images.Count > 0)
         {
             sb.Append("<h2>Plans – point DA</h2><p class=\"bands\">");
-            foreach (var b in HeatmapBands.All)
+            foreach (var b in HeatmapBands.ForPalette(d.HeatmapPalette))
             {
                 var light = (0.299 * b.Color.R) + (0.587 * b.Color.G) + (0.114 * b.Color.B) > 150;
                 sb.Append(CultureInfo.InvariantCulture, $"<span style=\"background:rgb({b.Color.R},{b.Color.G},{b.Color.B});color:{(light ? "#000" : "#fff")}\">{b.FromPercent}–{b.ToPercent} %</span>");
@@ -117,7 +135,7 @@ public static class HtmlReport
         }
 
         sb.Append(CultureInfo.InvariantCulture, $"<h2>Results per {E(d.ZoneName)}</h2><table class=\"results\"><tr>");
-        foreach (var h in new[] { "Level", "Number", "Name", "Usage", "Area m²", "Glass m²", "Glass/floor %", "sDA %", "Category", "Status", "Preset", "Last run" })
+        foreach (var h in new[] { "Level", "Number", "Name", "Usage", "Area m²", "Glass m²", "Glass/floor %", "sDA %", "Category", "Status", "Preset", "Anvendelse", "Last run" })
         {
             sb.Append(CultureInfo.InvariantCulture, $"<th>{E(h)}</th>");
         }
@@ -127,11 +145,11 @@ public static class HtmlReport
         {
             sb.Append(CultureInfo.InvariantCulture, $"<tr class=\"{E(r.Category)}\"><td>{E(r.Level)}</td><td>{E(r.Number)}</td><td>{E(r.Name)}</td><td>{E(r.Usage)}</td>");
             sb.Append(CultureInfo.InvariantCulture, $"<td class=\"num\">{N(r.Area, "0.0")}</td><td class=\"num\">{N(r.GlassArea, "0.00")}</td><td class=\"num\">{N(r.GlassRatio, "0.0")}</td>");
-            sb.Append(CultureInfo.InvariantCulture, $"<td class=\"num\">{(r.Sda is { } s ? s.ToString(CultureInfo.InvariantCulture) : "")}</td><td>{E(r.Category)}</td><td>{E(r.Status)}</td><td>{E(r.Preset)}</td><td>{E(r.LastRun)}</td></tr>");
+            sb.Append(CultureInfo.InvariantCulture, $"<td class=\"num\">{(r.Sda is { } s ? s.ToString(CultureInfo.InvariantCulture) : "")}</td><td>{E(r.Category)}</td><td>{E(r.Status)}</td><td>{E(r.Preset)}</td><td>{E(r.Use)}</td><td>{E(r.LastRun)}</td></tr>");
         }
 
         sb.Append("</table>");
-        sb.Append(CultureInfo.InvariantCulture, $"<p class=\"meta\">Early Stage Daylight · INGENIØR'NE · {E(Disclaimer.Text)}</p>");
+        sb.Append(CultureInfo.InvariantCulture, $"<p class=\"meta\">Early Stage Daylight · INGENIØR'NE · {E(outputLabel)}</p>");
         sb.Append("</body></html>");
         return sb.ToString();
     }

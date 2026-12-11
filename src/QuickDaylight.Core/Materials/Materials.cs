@@ -76,7 +76,7 @@ public static class Br18
         new OpaqueMaterial(InteriorWall, 0.50),
         new OpaqueMaterial(Floor, 0.20),
         new OpaqueMaterial(WindowFrame, 0.70),
-        new OpaqueMaterial(ExteriorWall, 0.50),
+        new OpaqueMaterial(ExteriorWall, 0.20),
         new OpaqueMaterial(Terrain, 0.10),
         new OpaqueMaterial(SurroundingBuilding, 0.20),
         new GlassMaterial(DefaultGlass, Glass.Default.Lt),

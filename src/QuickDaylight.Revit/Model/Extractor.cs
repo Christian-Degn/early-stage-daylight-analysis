@@ -144,6 +144,7 @@ internal sealed partial class Extractor
         AssignGlazing(spaces);
         ResolveGlass(spaces);
         ResolveSensorFloors(spaces);
+        ResolveExteriorReflectance();
         ExtractContextGeometry(contextSelection);
 
         foreach (var s in spaces.Where(s => s.Enclosed && s.ExteriorGlazing == 0 && !s.UserExcluded))
@@ -434,7 +435,6 @@ internal sealed partial class Extractor
 
     private void AddFaces(Element e, string key, Options options, bool genericShading)
     {
-        var exterior = e is Wall w && w.WallType.Function == WallFunction.Exterior;
         var family = FamilyName(e);
         var triangles = 0;
         var n = 0;
@@ -451,7 +451,7 @@ internal sealed partial class Extractor
             {
                 foreach (var (points, normal) in Polygons(face))
                 {
-                    var material = genericShading ? Br18.ExteriorWall : SimplifierRules.MaterialFor(key, normal, exterior);
+                    var material = genericShading ? Br18.ExteriorWall : SimplifierRules.MaterialFor(key, normal);
                     AddOpaque(new Surface($"{Short(key)}_{e.Id.Value}_{n++}", material, points), e, key, family, MaterialName(face.MaterialElementId));
                     triangles += points.Count - 2;
                 }
@@ -536,7 +536,7 @@ internal sealed partial class Extractor
         if (glass.Count == 0 && key == "OST_CurtainWallPanels")
         {
             // Opaque panel (e.g. wall or solid infill).
-            var panel = WindowBuilder.OpaquePanel(name, points, fallback, Core.Materials.Br18.ExteriorWall);
+            var panel = WindowBuilder.OpaquePanel(name, points, fallback, Br18.InteriorWall);
             panel.ForEach(s => AddOpaque(s, fi, key, family, ""));
             _report.Triangles.Add("CurtainWallPanels", family, panel.Count * 2);
             return;
@@ -672,6 +672,27 @@ internal sealed partial class Extractor
     }
 
     // ---------------------------------------------------------------- helpers
+
+    private void ResolveExteriorReflectance()
+    {
+        var exposure = new ExteriorExposure(_surfaces);
+        for (var i = 0; i < _sources.Count; i++)
+        {
+            var source = _sources[i];
+            if (source.IsGlass || source.SurfaceType == Br18.ExteriorWall)
+            {
+                continue;
+            }
+
+            var twoSided = source.Category is "OST_Windows" or "OST_Doors" or "OST_CurtainWallPanels";
+            if (exposure.IsExterior(i, twoSided))
+            {
+                source = source with { SurfaceType = Br18.ExteriorWall };
+                _sources[i] = source;
+                _surfaces[i] = _surfaces[i] with { MaterialId = MaterialIds.Opaque(_overrides.Reflectance(source).Reflectance) };
+            }
+        }
+    }
 
     /// <summary>Adds an opaque surface; its surface type (BR18 id) is replaced by the resolved reflectance.</summary>
     private void AddOpaque(Surface surface, Element e, string category, string familyType, string revitMaterial)

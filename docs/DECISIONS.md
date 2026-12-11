@@ -2,6 +2,15 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-11: Use 0.20 reflectance on the building exterior
+
+- Classify the opaque faces of the extracted shell by outdoor exposure. Keep the interior defaults
+  for sheltered faces and treat glazing as a barrier when probing the shell. This handles walls
+  and roofs face by face even when their Revit type is shared with the interior.
+- The exterior default is 0.20. Existing explicit reflectance overrides retain their precedence.
+  Exterior frame strips and opaque panels represented by a single plane share their material on
+  both sides. Context links are assigned their own building and terrain defaults.
+
 ## 2026-12-11: Keep the bounded Space bottom when the extracted floor differs
 
 - Read the bottom of the Revit Room or Space closed shell, trying the spatial geometry calculator

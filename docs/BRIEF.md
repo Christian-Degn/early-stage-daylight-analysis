@@ -71,7 +71,7 @@ Settings are editable in an "Advanced" panel.
 | Interior walls | 0.50 |
 | Floors | 0.20 |
 | Window frame/casing | 0.70 |
-| Exterior walls (own building) | 0.50 |
+| Exterior opaque faces (own building) | 0.20 |
 | Natural surroundings, terrain, trees | 0.10 |
 | Surrounding buildings | 0.20 |
 | Glass surfaces (reflection) | 0.15 (see note) |

@@ -362,7 +362,7 @@ public class SimplifierRuleTests
     [Theory]
     [InlineData("OST_Floors", 0, 0, 1, Br18.Floor)]
     [InlineData("OST_Floors", 0, 0, -1, Br18.Ceiling)]
-    [InlineData("OST_Floors", 1, 0, 0, Br18.ExteriorWall)]
+    [InlineData("OST_Floors", 1, 0, 0, Br18.InteriorWall)]
     [InlineData("OST_Roofs", 0, 0.2, -0.9, Br18.Ceiling)]
     [InlineData("OST_Ceilings", 0, 0, 1, Br18.Ceiling)]
     [InlineData("OST_Walls", 1, 0, 0, Br18.InteriorWall)]

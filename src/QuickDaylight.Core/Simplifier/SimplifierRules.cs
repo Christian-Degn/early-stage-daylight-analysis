@@ -54,17 +54,15 @@ public sealed record SimplifierRules
     }
 
     /// <summary>
-    /// BR18 material for a face of an opaque element: slabs and roofs get floor (up) / ceiling (down) / exterior wall (edges);
-    /// walls are interior or exterior; everything else interior wall.
+    /// Interior default for an opaque face. Outdoor exposure is resolved after the building shell is extracted.
     /// </summary>
-    public static string MaterialFor(string builtInCategory, Vector3 normal, bool exteriorWall = false)
+    public static string MaterialFor(string builtInCategory, Vector3 normal)
     {
         var nz = normal.LengthSquared() > 0 ? Vector3.Normalize(normal).Z : 0;
         return builtInCategory switch
         {
-            "OST_Floors" or "OST_Roofs" => nz > 0.5f ? Br18.Floor : nz < -0.5f ? Br18.Ceiling : Br18.ExteriorWall,
+            "OST_Floors" or "OST_Roofs" => nz > 0.5f ? Br18.Floor : nz < -0.5f ? Br18.Ceiling : Br18.InteriorWall,
             "OST_Ceilings" => Br18.Ceiling,
-            "OST_Walls" => exteriorWall ? Br18.ExteriorWall : Br18.InteriorWall,
             _ => Br18.InteriorWall,
         };
     }

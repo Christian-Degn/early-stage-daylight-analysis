@@ -12,6 +12,7 @@ public sealed record RunResult
     public required string RunId { get; init; }
     public required DateTimeOffset Started { get; init; }
     public required string Engine { get; init; }
+    public bool? IncludeBorrowedDaylight { get; init; }
     public List<GlassUse> GlassSchedule { get; init; } = [];
     public List<GlazingPanelUse> GlazingPanelOverrides { get; init; } = [];
     public string? EngineDetail { get; init; }

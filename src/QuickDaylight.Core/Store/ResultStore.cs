@@ -102,6 +102,7 @@ public sealed record StoredRun
     public string? Name { get; init; }
     public required string Preset { get; init; }
     public required string Engine { get; init; }
+    public bool? IncludeBorrowedDaylight { get; init; }
     public required string RadianceParameters { get; init; }
     public required double GridSpacing { get; init; }
     public required string WeatherFile { get; init; }
@@ -123,6 +124,7 @@ public sealed record StoredRun
         RunId = RunId,
         Started = Started,
         Engine = Engine,
+        IncludeBorrowedDaylight = IncludeBorrowedDaylight,
         Preset = Template.Length > 0 ? Template : Preset,
         RadianceParameters = RadianceParameters,
         GlassSchedule = GlassSchedule,

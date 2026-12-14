@@ -2,6 +2,14 @@
 
 Decisions not covered by `docs/BRIEF.md`, newest first. Each entry: date, decision, reason.
 
+## 2026-12-14: Make borrowed daylight opt-in
+
+- Both templates treat glazing between enclosed rooms as opaque interior walls, so daylight entering
+  through the exterior windows of another room does not count through that glazing.
+- “Beregn med lånt dagslys” restores transmission for design studies. Run reports record the choice,
+  and enabling it is a modification of the Documentation template. The material editor keeps the
+  physical glazing classification so light transmittance remains editable.
+
 ## 2026-12-11: Use 0.20 reflectance on the building exterior
 
 - Classify the opaque faces of the extracted shell by outdoor exposure. Keep the interior defaults

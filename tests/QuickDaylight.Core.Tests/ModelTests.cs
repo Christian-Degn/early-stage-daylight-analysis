@@ -184,7 +184,7 @@ public class ZoneLocatorTests
     public void Window_next_to_an_unzoned_room_is_interior()
     {
         // Room of the linked model without a Space on the outside of the glass.
-        var (side, _) = Locator.Classify(new(2, -0.15f, 1.5f), new(0, -1, 0), p => p.Y < 0);
+        var (side, _) = Locator.Classify(new(2, -0.15f, 1.5f), new(0, -1, 0), p => p.Y < 0 ? 1L : null);
         Assert.Equal(GlazingSide.Interior, side);
     }
 
@@ -199,6 +199,14 @@ public class ZoneLocatorTests
     [Fact]
     public void Window_away_from_zones_has_no_zone() =>
         Assert.Equal(GlazingSide.NoZone, Locator.Classify(new(20, 20, 1.5f), new(0, -1, 0)).Side);
+
+    [Fact]
+    public void Glazing_between_unzoned_linked_rooms_is_interior() =>
+        Assert.Equal(GlazingSide.Interior, new ZoneLocator([]).Classify(new(20, 20, 1.5f), new(0, -1, 0), p => p.Y < 20 ? 1L : 2L).Side);
+
+    [Fact]
+    public void Glazing_within_one_zone_does_not_transfer_daylight_between_rooms() =>
+        Assert.Equal(GlazingSide.WithinZone, Locator.Classify(new(2, 2, 1.5f), new(1, 0, 0)).Side);
 
     [Theory]
     [InlineData(0.0, 2.0, 3.2)]

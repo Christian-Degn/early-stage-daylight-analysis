@@ -15,7 +15,10 @@ public enum GlazingSide
     /// <summary>Zones (or rooms) on both sides.</summary>
     Interior,
 
-    /// <summary>No zone on either side.</summary>
+    /// <summary>Both probes are inside the same zone.</summary>
+    WithinZone,
+
+    /// <summary>No analysis zone on either side.</summary>
     NoZone,
 }
 
@@ -51,28 +54,30 @@ public sealed class ZoneLocator
 
     /// <summary>
     /// Classifies a glazing element by probing both sides of its glass plane.
-    /// <paramref name="otherOccupied"/> marks points that are inside the building but not in a zone
-    /// (e.g. a room of the linked model without a Space); such a side does not count as outside.
+    /// <paramref name="linkedRoomAt"/> finds rooms outside the known analysis zones.
     /// </summary>
-    public (GlazingSide Side, Zone? Zone) Classify(Vector3 centre, Vector3 normal, Func<Vector3, bool>? otherOccupied = null)
+    public (GlazingSide Side, Zone? Zone) Classify(Vector3 centre, Vector3 normal, Func<Vector3, long?>? linkedRoomAt = null)
     {
         var n = Vector3.Normalize(normal);
         Zone? a = null, b = null;
-        bool aOccupied = false, bOccupied = false;
+        long? aRoom = null, bRoom = null;
         foreach (var d in ProbeDistances)
         {
             var pa = centre + (n * d);
             var pb = centre - (n * d);
             a ??= Find(pa);
             b ??= Find(pb);
-            aOccupied |= otherOccupied?.Invoke(pa) ?? false;
-            bOccupied |= otherOccupied?.Invoke(pb) ?? false;
+            aRoom ??= a is null ? linkedRoomAt?.Invoke(pa) : null;
+            bRoom ??= b is null ? linkedRoomAt?.Invoke(pb) : null;
         }
 
         return (a, b) switch
         {
-            ({ } z, null) when !bOccupied => (GlazingSide.Exterior, z),
-            (null, { } z) when !aOccupied => (GlazingSide.Exterior, z),
+            ({ } z, null) when bRoom is null => (GlazingSide.Exterior, z),
+            (null, { } z) when aRoom is null => (GlazingSide.Exterior, z),
+            ({ } first, { } second) when first.Id == second.Id => (GlazingSide.WithinZone, null),
+            (null, null) when aRoom is not null && bRoom is not null =>
+                (aRoom == bRoom ? GlazingSide.WithinZone : GlazingSide.Interior, null),
             (null, null) => (GlazingSide.NoZone, null),
             _ => (GlazingSide.Interior, null),
         };

@@ -205,9 +205,7 @@ internal sealed partial class DaylightWindow
         var templates = new ComboBox { ItemsSource = AnalysisTemplate.All.Select(t => t.Name).ToList(), SelectedIndex = AnalysisTemplate.All.ToList().IndexOf(template), Padding = new Thickness(6, 3, 6, 3) };
         templates.SelectionChanged += (_, _) =>
         {
-            _settings = AnalysisTemplate.All[templates.SelectedIndex].Values with { EngineMode = _settings.EngineMode };
-            SaveUiState();
-            RefreshPanel();
+            ApplyAnalysisSettings(AnalysisTemplate.All[templates.SelectedIndex].Values with { EngineMode = _settings.EngineMode });
         };
         s.Children.Add(Theme.Field("Template", templates, 130));
         var modified = template.Modified(_settings);
@@ -234,6 +232,18 @@ internal sealed partial class DaylightWindow
         s.Children.Add(Theme.Field("Engine", engine, 130,
             "Auto checks Accelerad and falls back to CPU. Force GPU reports a failure if Accelerad cannot run."));
 
+        var borrowed = new CheckBox
+        {
+            Content = "Beregn med lånt dagslys",
+            IsChecked = _settings.IncludeBorrowedDaylight,
+            IsEnabled = _worker is null,
+            Margin = new Thickness(0, 6, 0, 4),
+            ToolTip = "Tillad dagslys gennem glas mellem to rum.",
+        };
+        borrowed.Checked += (_, _) => ApplyAnalysisSettings(_settings with { IncludeBorrowedDaylight = true });
+        borrowed.Unchecked += (_, _) => ApplyAnalysisSettings(_settings with { IncludeBorrowedDaylight = false });
+        s.Children.Add(borrowed);
+
         var v = template.Values;
         s.Children.Add(NumberField("Grid spacing (m)", _settings.GridSpacing, v.GridSpacing, 0.1, 2, x => _settings with { GridSpacing = x }));
         s.Children.Add(NumberField("Ambient bounces -ab", _settings.AmbientBounces, v.AmbientBounces, 1, 8, x => _settings with { AmbientBounces = (int)Math.Round(x) }));
@@ -247,14 +257,26 @@ internal sealed partial class DaylightWindow
             var reset = Theme.Secondary("Reset to template");
             reset.Click += (_, _) =>
             {
-                _settings = template.Values with { EngineMode = _settings.EngineMode };
-                SaveUiState();
-                RefreshPanel();
+                ApplyAnalysisSettings(template.Values with { EngineMode = _settings.EngineMode });
             };
             s.Children.Add(Theme.Row(reset));
         }
 
         return s;
+    }
+
+    private void ApplyAnalysisSettings(AnalysisSettings settings)
+    {
+        var borrowedDaylightChanged = settings.IncludeBorrowedDaylight != _settings.IncludeBorrowedDaylight;
+        _settings = settings;
+        SaveUiState();
+        if (borrowedDaylightChanged)
+        {
+            UpdateFingerprints();
+            _preview.RefreshResults();
+            RefreshPlan(fit: false);
+        }
+        RefreshPanel();
     }
 
     /// <summary>A number box: applied on Enter or leaving the field; marked when it differs from the template.</summary>
@@ -359,6 +381,7 @@ internal sealed partial class DaylightWindow
                 Name = string.IsNullOrWhiteSpace(runName) ? null : runName.Trim(),
                 Preset = run.Preset,
                 Engine = run.Engine,
+                IncludeBorrowedDaylight = run.IncludeBorrowedDaylight,
                 RadianceParameters = run.RadianceParameters,
                 GridSpacing = run.GridSpacing,
                 WeatherFile = run.WeatherFile,
@@ -417,6 +440,10 @@ internal sealed partial class DaylightWindow
         sb.AppendLine($"{run.Rooms.Count} {_source.ZoneNames} analysed: {counts.GetValueOrDefault("Passed")} Passed, {counts.GetValueOrDefault("Uncertain")} Uncertain, {counts.GetValueOrDefault("Underperforming")} Underperforming.");
         sb.AppendLine();
         sb.AppendLine($"Template: {run.Template} ({run.RadianceParameters}, grid {run.GridSpacing} m)   Engine: {run.Engine}   Weather: {run.WeatherFile}");
+        if (run.IncludeBorrowedDaylight is { } borrowedDaylight)
+        {
+            sb.AppendLine($"Borrowed daylight through interior glazing: {(borrowedDaylight ? "included" : "excluded")}");
+        }
         if (!string.IsNullOrWhiteSpace(engineDetail))
         {
             sb.AppendLine(engineDetail);
@@ -427,7 +454,7 @@ internal sealed partial class DaylightWindow
         sb.AppendLine();
         if (run.GlassSchedule.Count > 0)
         {
-            sb.AppendLine("Glass used in the analysis model");
+            sb.AppendLine("Glass in the extracted model");
             foreach (var glass in run.GlassSchedule)
             {
                 sb.AppendLine($"{glass.Name}  LT {glass.Lt:0.00}  ({glass.Elements} element(s))");

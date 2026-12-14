@@ -92,7 +92,8 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
         // Scene and octree.
         sw.Restart();
         progress?.Report(new("scene", 0));
-        SceneWriter.Write(sceneFolder, resolved.Materials, resolved.Surfaces.Select(s => s.ToSurface()));
+        SceneWriter.Write(sceneFolder, resolved.Materials, resolved.Surfaces.Select(s =>
+            s.ToSurface() with { MaterialId = s.AnalysisMaterial(resolved.IncludeBorrowedDaylight) }));
         var cpu = new RadianceCpuEngine(radiance, options.MaxProcesses);
         await cpu.CompileSceneAsync(sceneFolder, cancellationToken).ConfigureAwait(false);
         timings["oconv"] = sw.Elapsed.TotalSeconds;
@@ -187,6 +188,7 @@ public sealed class AnalysisRunner(RadianceInstall radiance, RunOptions options)
             Started = started,
             Engine = engineName,
             EngineDetail = engineDetail,
+            IncludeBorrowedDaylight = resolved.IncludeBorrowedDaylight,
             GlassSchedule = resolved.GlassSchedule,
             GlazingPanelOverrides = resolved.GlazingPanelOverrides,
             Preset = preset.Name,

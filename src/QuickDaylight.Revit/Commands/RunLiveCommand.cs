@@ -315,6 +315,7 @@ internal sealed class ResultWriter : IExternalEventHandler
                 Name = _choices.RunName,
                 Preset = run.Preset,
                 Engine = run.Engine,
+                IncludeBorrowedDaylight = run.IncludeBorrowedDaylight,
                 RadianceParameters = run.RadianceParameters,
                 GridSpacing = run.GridSpacing,
                 WeatherFile = run.WeatherFile,
@@ -338,6 +339,7 @@ internal sealed class ResultWriter : IExternalEventHandler
         var sb = new StringBuilder();
         sb.AppendLine(run.Disclaimer);
         sb.AppendLine($"Preset: {run.Preset} ({run.RadianceParameters}, grid {run.GridSpacing} m)   Engine: {run.Engine}   Weather: {run.WeatherFile}");
+        sb.AppendLine("Borrowed daylight through interior glazing: excluded");
         sb.AppendLine($"Time: extraction {_extractionSeconds:0.0} s + analysis {run.TimingsSeconds.GetValueOrDefault("total"):0.0} s");
         sb.AppendLine($"Results written to {written.Written} Spaces. Not analysed in scope (results cleared): {written.Cleared}. Tags placed: {written.Tags}. Heatmap regions: {written.Regions}.");
         if (written.Missing > 0)

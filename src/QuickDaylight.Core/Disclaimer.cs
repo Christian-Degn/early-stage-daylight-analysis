@@ -27,6 +27,7 @@ public static class Disclaimer
             && job.EdgeOffset == standard.EdgeOffset
             && job.IlluminanceThreshold == standard.IlluminanceThreshold
             && job.GroundReflectance == standard.GroundReflectance
+            && !job.IncludeBorrowedDaylight
             && job.HourRankingKey == HourRankingKey.GlobalHorizontalIlluminance
             ? DocumentationText : Text;
     }

@@ -337,7 +337,10 @@ internal sealed partial class DaylightWindow
     /// <summary>Fingerprints of the model as it is now (after every extraction or material change).</summary>
     private void UpdateFingerprints()
     {
-        _buildingFingerprint = ModelFingerprint.Building(_extraction.Job);
+        _buildingFingerprint = ModelFingerprint.Building(_extraction.Job with
+        {
+            IncludeBorrowedDaylight = _settings.IncludeBorrowedDaylight,
+        });
         _roomFingerprints = _extraction.Job.Spaces.ToDictionary(s => s.Id, ModelFingerprint.Room);
         UpdateCurrent();
     }
@@ -689,7 +692,10 @@ internal sealed partial class DaylightWindow
         string folder;
         try
         {
-            folder = ExtractionCommand.WriteDiagnostics(_doc, _extraction);
+            folder = ExtractionCommand.WriteDiagnostics(_doc, _extraction with
+            {
+                Job = _extraction.Job with { IncludeBorrowedDaylight = _settings.IncludeBorrowedDaylight },
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

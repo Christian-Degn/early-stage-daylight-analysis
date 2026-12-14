@@ -27,6 +27,9 @@ public sealed record JobDefinition
 
     public RayEngineMode EngineMode { get; init; } = RayEngineMode.Auto;
 
+    /// <summary>Allow daylight transmission through glazing between enclosed rooms.</summary>
+    public bool IncludeBorrowedDaylight { get; init; }
+
     public string Preset { get; init; } = Jobs.Preset.Live.Name;
 
     /// <summary>Overrides the preset's Radiance parameters (e.g. "-ab 3 -ad 2048 -lw 5e-4").</summary>
@@ -109,6 +112,12 @@ public sealed record JobDefinition
 
 public sealed record SurfaceDefinition(string Name, string Material, double[][] Vertices)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsInteriorGlazing { get; init; }
+
+    public string AnalysisMaterial(bool includeBorrowedDaylight) =>
+        IsInteriorGlazing && !includeBorrowedDaylight ? Br18.InteriorWall : Material;
+
     public Surface ToSurface() =>
         new(Name, Material, Vertices.Select(v => new Vector3((float)v[0], (float)v[1], (float)v[2])).ToList());
 

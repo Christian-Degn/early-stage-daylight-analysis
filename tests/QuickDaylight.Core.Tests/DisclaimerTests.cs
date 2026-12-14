@@ -22,6 +22,7 @@ public class DisclaimerTests
         Assert.Equal(Disclaimer.DocumentationText, Disclaimer.ForJob(standard, standard.ResolvePreset()));
         Assert.Equal(Disclaimer.Text, Disclaimer.ForJob(modified, modified.ResolvePreset()));
         Assert.Equal(Disclaimer.Text, Disclaimer.ForJob(early, early.ResolvePreset()));
+        Assert.Equal(Disclaimer.Text, Disclaimer.ForJob(standard with { IncludeBorrowedDaylight = true }, standard.ResolvePreset()));
     }
 
     [Fact]

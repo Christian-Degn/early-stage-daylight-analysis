@@ -52,7 +52,7 @@ internal sealed record ExtractedSpace(
 internal sealed record Extraction(JobDefinition Job, ModelCheckReport Report, List<ExtractedSpace> Spaces, List<SurfaceSource> Sources, List<string?> SpaceOfSurface);
 
 /// <summary>A glazing element waiting to be assigned to a Space.</summary>
-internal sealed record GlazingProbe(long ElementId, string Label, string Category, Vector3 Centre, Vector3 Normal, double GlassArea);
+internal sealed record GlazingProbe(FamilyInstance Element, string Label, string Category, Vector3 Centre, Vector3 Normal, double GlassArea);
 
 /// <summary>
 /// Builds the Revit-free analysis model from the chosen zone and geometry sources. Read-only.
@@ -141,7 +141,7 @@ internal sealed partial class Extractor
         }
 
         CheckGenericModels();
-        AssignGlazing(spaces);
+        var interiorGlazing = AssignGlazing(spaces);
         ResolveGlass(spaces);
         ResolveSensorFloors(spaces);
         ResolveExteriorReflectance();
@@ -166,7 +166,10 @@ internal sealed partial class Extractor
             NorthAngleDegrees = _report.NorthAngleDegrees,
             GlazingPanelOverrides = _panelsByFamily?.SelectMany(group => group)
                 .Select(rule => _overrides.PanelUse(rule, _panelUses.GetValueOrDefault(rule))).ToList() ?? [],
-            Surfaces = _surfaces.Select(SurfaceDefinition.From).ToList(),
+            Surfaces = _surfaces.Select((surface, index) => SurfaceDefinition.From(surface) with
+            {
+                IsInteriorGlazing = interiorGlazing.Contains(index),
+            }).ToList(),
             Spaces = spaces.Where(s => s.Analysable).Select(ToSpaceDefinition).ToList(),
         };
 
@@ -274,37 +277,57 @@ internal sealed partial class Extractor
     }
 
     /// <summary>Counts exterior glazing per Space by probing both sides of each glass plane.</summary>
-    private void AssignGlazing(List<ExtractedSpace> spaces)
+    private HashSet<int> AssignGlazing(List<ExtractedSpace> spaces)
     {
         var byId = spaces.Where(s => s.Enclosed).ToDictionary(s => s.Space.UniqueId);
         var locator = new ZoneLocator(byId.Values.Select(s => new Zone(s.Space.UniqueId, s.Floor!, s.FloorZ, s.TopZ)));
         var inverse = _source.Transform.Inverse;
-        bool InGeometryRoom(Vector3 p) => _source.RoomAt(inverse.OfPoint(ToXyz(p))) is not null;
+        long? GeometryRoomAt(Vector3 p) => _source.RoomAt(inverse.OfPoint(ToXyz(p)))?.Id.Value;
 
-        var interior = 0;
+        var interior = new HashSet<int>();
+        var interiorElements = 0;
         foreach (var probe in _probes)
         {
-            var (side, zone) = locator.Classify(probe.Centre, probe.Normal, InGeometryRoom);
+            var (side, zone) = locator.Classify(probe.Centre, probe.Normal, GeometryRoomAt);
+            var elementId = probe.Element.Id.Value;
+            if (side != GlazingSide.Interior && probe.Category is ("OST_Doors" or "OST_Windows"))
+            {
+                // Door/window calculation points can identify rooms even when the centre probes miss them.
+                var phase = _source.Phase;
+                var from = phase is not null ? probe.Element.get_FromRoom(phase) : probe.Element.FromRoom;
+                var to = phase is not null ? probe.Element.get_ToRoom(phase) : probe.Element.ToRoom;
+                if (from is not null && to is not null && from.Id != to.Id)
+                {
+                    side = GlazingSide.Interior;
+                }
+            }
+
             switch (side)
             {
                 case GlazingSide.Exterior:
                     byId[zone!.Id].ExteriorGlazing++;
-                    _exteriorSpaceOf[probe.ElementId] = zone.Id;
+                    _exteriorSpaceOf[elementId] = zone.Id;
                     byId[zone.Id].GlassArea += probe.GlassArea;
                     break;
                 case GlazingSide.Interior:
-                    interior++;
+                    interiorElements++;
+                    if (_glassSurfaces.TryGetValue(elementId, out var panes))
+                    {
+                        interior.UnionWith(panes);
+                    }
                     break;
                 case GlazingSide.NoZone when probe.Category == "OST_Windows":
-                    _report.Add(IssueSeverity.Info, IssueCode.WindowWithoutRoom, probe.Label, probe.ElementId);
+                    _report.Add(IssueSeverity.Info, IssueCode.WindowWithoutRoom, probe.Label, elementId);
                     break;
             }
         }
 
-        if (interior > 0)
+        if (interiorElements > 0)
         {
-            _report.Add(IssueSeverity.Info, IssueCode.InteriorGlazing, $"{interior} glazed element(s) with a Space or room on both sides (not counted as windows).");
+            _report.Add(IssueSeverity.Info, IssueCode.InteriorGlazing,
+                $"{interiorElements} interior glazed element(s). Transmission is disabled unless “Beregn med lånt dagslys” is enabled.");
         }
+        return interior;
     }
 
     /// <summary>Glass LT per window: element → family type → the Space's DA_GlassOverride → default.</summary>
@@ -604,7 +627,7 @@ internal sealed partial class Extractor
         var centre = main is null
             ? points.Aggregate(Vector3.Zero, (sum, p) => sum + p) / points.Count
             : main.Outline.Aggregate(Vector3.Zero, (sum, p) => sum + p) / main.Outline.Count;
-        _probes.Add(new GlazingProbe(fi.Id.Value, label, key, centre, main?.Normal ?? facing, window.GlassArea));
+        _probes.Add(new GlazingProbe(fi, label, key, centre, main?.Normal ?? facing, window.GlassArea));
     }
 
     private List<(GlazingPanelOverride Rule, GlassFace Face)> FindForcedPanels(FamilyInstance window, GeometryElement? geometry)

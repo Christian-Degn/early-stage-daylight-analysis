@@ -20,9 +20,13 @@ public static class ModelFingerprint
     /// </summary>
     public static string Building(JobDefinition job)
     {
-        var lines = job.Surfaces
-            .Select(s => s.Material + ":" + string.Join(";", s.Vertices.Select(Point)))
+        IEnumerable<string> lines = job.Surfaces
+            .Select(s => s.AnalysisMaterial(job.IncludeBorrowedDaylight) + ":" + string.Join(";", s.Vertices.Select(Point)))
             .OrderBy(l => l, StringComparer.Ordinal);
+        if (job.IncludeBorrowedDaylight)
+        {
+            lines = lines.Prepend("borrowed-daylight:on");
+        }
         return Hash(lines.Prepend("north:" + Mm(job.NorthAngleDegrees * 1000)).Prepend(IlluminanceModel));
     }
 

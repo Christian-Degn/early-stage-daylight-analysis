@@ -13,6 +13,7 @@ public sealed record AnalysisSettings
     /// <summary>Name of the template the values started from.</summary>
     public string Template { get; init; } = AnalysisTemplate.EarlyStageName;
     public RayEngineMode EngineMode { get; init; } = RayEngineMode.Auto;
+    public bool IncludeBorrowedDaylight { get; init; }
     public double GridSpacing { get; init; }
     public int AmbientBounces { get; init; }
     public int AmbientDivisions { get; init; }
@@ -30,6 +31,7 @@ public sealed record AnalysisSettings
     {
         Preset = AnalysisTemplate.Get(Template).BasePreset.Name,
         EngineMode = EngineMode,
+        IncludeBorrowedDaylight = IncludeBorrowedDaylight,
         GridSpacing = GridSpacing,
         RadianceParameters = RadianceParameters,
         EdgeOffset = EdgeOffset,
@@ -109,6 +111,7 @@ public sealed record AnalysisTemplate(string Name, Preset BasePreset, AnalysisSe
         Check(Math.Abs(s.EdgeOffset - v.EdgeOffset) > 1e-9, "edge zone");
         Check(Math.Abs(s.IlluminanceThreshold - v.IlluminanceThreshold) > 1e-9, "threshold");
         Check(Math.Abs(s.GroundReflectance - v.GroundReflectance) > 1e-9, "ground");
+        Check(s.IncludeBorrowedDaylight != v.IncludeBorrowedDaylight, "lånt dagslys");
         return list;
     }
 }

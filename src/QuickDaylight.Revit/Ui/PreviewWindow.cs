@@ -30,7 +30,7 @@ using WColor = System.Windows.Media.Color;
 namespace QuickDaylight.Revit.Ui;
 
 /// <summary>
-/// Preview of the analysis model (brief section 6.2): exactly the surfaces sent to Radiance. WPF 3D.
+/// Preview and material editor for the extracted analysis surfaces. WPF 3D.
 /// Mouse: left click selects, left drag selects with a rectangle (Ctrl/Shift adds), wheel button pans,
 /// Shift + wheel button or right button orbits, wheel zooms. Esc clears the selection, F fits the view.
 /// Modal, so edits run inside the command's API context.
@@ -282,7 +282,7 @@ internal sealed class PreviewWindow
             IsExpanded = false,
             Margin = new Thickness(0, 10, 0, 0),
         });
-        panel.Children.Add(new TextBlock { Text = "The view shows exactly the surfaces sent to Radiance.", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Interior glazing is shown here. Its transmission in the calculation follows “Beregn med lånt dagslys” in Analysis.", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
         return panel;
     }
 

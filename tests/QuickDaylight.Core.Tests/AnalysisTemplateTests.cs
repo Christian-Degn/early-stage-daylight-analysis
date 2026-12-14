@@ -33,6 +33,15 @@ public class AnalysisTemplateTests
         Assert.Same(AnalysisTemplate.EarlyStage, AnalysisTemplate.Get("nope"));
         Assert.Same(AnalysisTemplate.Documentation, AnalysisTemplate.Get("documentation"));
     }
+
+    [Fact]
+    public void Borrowed_daylight_is_off_in_both_templates_and_reaches_the_job()
+    {
+        Assert.All(AnalysisTemplate.All, template => Assert.False(template.Values.IncludeBorrowedDaylight));
+        var settings = AnalysisTemplate.Documentation.Values with { IncludeBorrowedDaylight = true };
+        Assert.Equal(["lånt dagslys"], AnalysisTemplate.Documentation.Modified(settings));
+        Assert.True(settings.ApplyTo(new JobDefinition()).IncludeBorrowedDaylight);
+    }
 }
 
 public class ModelFingerprintTests
@@ -63,5 +72,19 @@ public class ModelFingerprintTests
         Assert.NotEqual(f, ModelFingerprint.Room(s with { Floor = [[0, 0], [5, 0], [5, 4], [0, 4]] }));
         Assert.NotEqual(f, ModelFingerprint.Room(s with { Usage = QuickDaylight.Core.Analysis.SpaceUsage.Arbejdsrum }));
         Assert.NotEqual(f, ModelFingerprint.Room(s with { Group = "g1" }));
+    }
+
+    [Fact]
+    public void Borrowed_daylight_changes_the_scene_fingerprint()
+    {
+        var original = Job(4, "g730");
+        var job = original with { Surfaces = [original.Surfaces[0] with { IsInteriorGlazing = true }, original.Surfaces[1]] };
+        var blocked = ModelFingerprint.Building(job);
+        Assert.NotEqual(ModelFingerprint.Building(original), blocked);
+        Assert.NotEqual(ModelFingerprint.Building(job with { IncludeBorrowedDaylight = true }), blocked);
+        Assert.Equal(blocked, ModelFingerprint.Building(job with
+        {
+            Surfaces = [job.Surfaces[0] with { Material = "g540" }, job.Surfaces[1]],
+        }));
     }
 }

@@ -1,5 +1,6 @@
 using QuickDaylight.Core.Analysis;
 using QuickDaylight.Core.Jobs;
+using QuickDaylight.Core.Materials;
 using QuickDaylight.Core.Weather;
 
 namespace QuickDaylight.Radiance.Tests;
@@ -70,6 +71,35 @@ public sealed class RadianceIntegrationTests : IDisposable
     }
 
     [RadianceFact]
+    public async Task Interior_glazing_passes_daylight_only_when_enabled()
+    {
+        var box = new ShoeboxDefinition();
+        var (surfaces, space, materials) = ShoeboxBuilder.Build(box);
+        var partition = new SurfaceDefinition("interior_glass", Br18.DefaultGlass,
+            [[0, 2, 0], [box.Width, 2, 0], [box.Width, 2, box.Height], [0, 2, box.Height]])
+        {
+            IsInteriorGlazing = true,
+        };
+        var receivingRoom = space with { Id = "rear", Floor = [[0, 2], [box.Width, 2], [box.Width, box.Depth], [0, box.Depth]] };
+        var exteriorRoom = space with { Id = "front", Floor = [[0, 0], [box.Width, 0], [box.Width, 2], [0, 2]] };
+        var job = new JobDefinition
+        {
+            Surfaces = [.. surfaces, partition],
+            Spaces = [exteriorRoom, receivingRoom],
+            Materials = materials,
+            EngineMode = RayEngineMode.Cpu,
+        };
+
+        var blocked = await Run(job);
+        var transmitting = await Run(job with { IncludeBorrowedDaylight = true });
+        Assert.All(blocked.Spaces.Single(s => s.Id == "rear").Points, p => Assert.Equal(0, p.Da));
+        Assert.Contains(transmitting.Spaces.Single(s => s.Id == "rear").Points, p => p.Da > 0);
+        Assert.Contains(blocked.Spaces.Single(s => s.Id == "front").Points, p => p.Da > 0);
+        Assert.False(blocked.IncludeBorrowedDaylight);
+        Assert.True(transmitting.IncludeBorrowedDaylight);
+    }
+
+    [RadianceFact]
     public async Task Smaller_window_and_lower_lt_give_lower_sda()
     {
         var reference = (await Run(new ShoeboxDefinition())).Spaces[0];
@@ -97,7 +127,10 @@ public sealed class RadianceIntegrationTests : IDisposable
         Assert.InRange(expected.Points.Zip(actual.Points).Average(p => Math.Abs(p.First.Da - p.Second.Da)), 0, 0.05);
     }
 
-    private async Task<RunResult> Run(ShoeboxDefinition box, RayEngineMode engine = RayEngineMode.Cpu)
+    private Task<RunResult> Run(ShoeboxDefinition box, RayEngineMode engine = RayEngineMode.Cpu) =>
+        Run(new JobDefinition { Name = "test", Shoebox = box, EngineMode = engine });
+
+    private async Task<RunResult> Run(JobDefinition job)
     {
         var runner = new AnalysisRunner(RadianceInstall.Find(), new RunOptions
         {
@@ -105,7 +138,7 @@ public sealed class RadianceIntegrationTests : IDisposable
             CacheDir = Path.Combine(temp, "cache"),
             DefaultWeatherFile = DryEpw,
         });
-        var (result, folder) = await runner.RunAsync(new JobDefinition { Name = "test", Shoebox = box, EngineMode = engine });
+        var (result, folder) = await runner.RunAsync(job);
         Assert.True(File.Exists(Path.Combine(folder, "results.json")));
         return result;
     }
